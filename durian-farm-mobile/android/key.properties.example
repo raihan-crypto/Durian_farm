@@ -1,0 +1,14 @@
+# Android Release Signing Template
+# Copy this file to android/key.properties (ignored by Git) and fill with your real keystore values.
+# NEVER commit android/key.properties or any *.jks / *.keystore file to Git.
+#
+# Alternative CI/CD environment variables supported by android/app/build.gradle.kts:
+#   ANDROID_KEYSTORE_PATH
+#   ANDROID_KEYSTORE_PASSWORD
+#   ANDROID_KEY_ALIAS
+#   ANDROID_KEY_PASSWORD
+
+storePassword=REPLACE_WITH_KEYSTORE_PASSWORD
+keyPassword=REPLACE_WITH_KEY_PASSWORD
+keyAlias=REPLACE_WITH_KEY_ALIAS
+storeFile=/absolute/path/to/upload-keystore.jks

@@ -1,0 +1,30 @@
+# OS & Finder
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# IDEs & Editors
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Secrets, Environment & Keys (never commit)
+.env
+.env.*
+!.env.example
+*.save
+*.pem
+*.key
+*.jks
+*.keystore
+*.p12
+key.properties
+*firebase-adminsdk*.json
+*service-account*.json
+
+# Logs & Temp
+*.log
+tmp/
+temp/
