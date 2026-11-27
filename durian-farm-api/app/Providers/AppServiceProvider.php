@@ -3,15 +3,18 @@
 namespace App\Providers;
 
 use App\Models\AgriculturalProduct;
+use App\Models\Block;
 use App\Models\DurianVariety;
 use App\Models\FertilizationRecord;
 use App\Models\FloweringRecord;
 use App\Models\FruitDevelopmentRecord;
+use App\Models\Garden;
 use App\Models\HarvestRecord;
 use App\Models\ProductCategory;
 use App\Models\SprayingRecord;
 use App\Models\Tree;
 use App\Models\TreeMeasurement;
+use App\Models\Village;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -45,6 +48,11 @@ class AppServiceProvider extends ServiceProvider
             $key = strtolower((string) $request->input('email')).'|'.$request->ip();
 
             return Limit::perMinute(10)->by($key);
+        });
+
+        // 2b. Rate limiter for public self-registration
+        RateLimiter::for('auth-register', function (Request $request) {
+            return Limit::perMinute(10)->by($request->ip());
         });
 
         // 3. General API rate limiter for authenticated users / client IP
@@ -115,6 +123,12 @@ class AppServiceProvider extends ServiceProvider
             Cache::put('org:global:last_mutation_time', time(), 86400);
         };
 
+        Village::saved($invalidateDashboard);
+        Village::deleted($invalidateDashboard);
+        Block::saved($invalidateDashboard);
+        Block::deleted($invalidateDashboard);
+        Garden::saved($invalidateDashboard);
+        Garden::deleted($invalidateDashboard);
         Tree::saved($invalidateDashboard);
         Tree::deleted($invalidateDashboard);
         HarvestRecord::saved($invalidateDashboard);

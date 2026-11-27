@@ -1,7 +1,19 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+
+import '../../../data/local/database_factory_initializer.dart';
 import '../../../data/models/models.dart';
 import '../../../data/repositories/auth_repository.dart';
 import '../../../data/repositories/offline_sync_repository.dart';
+import '../../../data/services/api_client.dart';
+
+typedef LoginSuccessCallback = void Function(
+  AuthSession session, {
+  String? bootstrapError,
+});
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({
@@ -9,11 +21,13 @@ class LoginScreen extends StatefulWidget {
     required this.authRepository,
     required this.syncRepository,
     required this.onLoginSuccess,
+    this.databaseInitError,
   });
 
   final AuthRepository authRepository;
   final OfflineSyncRepository syncRepository;
-  final ValueChanged<AuthSession> onLoginSuccess;
+  final LoginSuccessCallback onLoginSuccess;
+  final String? databaseInitError;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -64,15 +78,60 @@ class _LoginScreenState extends State<LoginScreen> {
         password: _passwordController.text,
       );
 
-      // Immediately pull offline bootstrap data (SRS 11.2)
+      // Immediately pull offline bootstrap data (OFFLINE_SYNC_CONTRACT §2 & §5.3).
+      // Bootstrap failure does not invalidate a valid login session, but must be
+      // surfaced honestly on the dashboard with a retry action.
+      String? bootstrapError;
       try {
         await widget.syncRepository.bootstrapFromServer();
-      } catch (_) {
-        // User can still enter dashboard and trigger manual sync later.
+      } on ApiException catch (e) {
+        if (e.statusCode == 403) {
+          bootstrapError =
+              'Izin ditolak (403): Akun Anda tidak memiliki izin sinkronisasi. Hubungi admin untuk memeriksa izin akun.';
+        } else if (e.statusCode == 401) {
+          bootstrapError =
+              'Sesi login berakhir (401). Silakan login kembali untuk memuat data awal.';
+        } else {
+          bootstrapError =
+              'Gagal memuat data awal dari server (${e.statusCode}): ${e.message}';
+        }
+      } on LocalDatabaseException catch (e) {
+        bootstrapError = e.userMessage;
+      } on SocketException {
+        bootstrapError =
+            'Data awal belum berhasil dimuat karena koneksi ke server terputus. Tekan "Coba lagi" di beranda.';
+      } catch (e) {
+        debugPrint('Bootstrap error after login: $e');
+        bootstrapError =
+            'Data awal belum berhasil dimuat. Tekan "Coba lagi" di beranda untuk menyinkronkan.';
       }
 
       if (mounted) {
-        widget.onLoginSuccess(session);
+        widget.onLoginSuccess(session, bootstrapError: bootstrapError);
+      }
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = e.message;
+        });
+      }
+    } on SocketException {
+      if (mounted) {
+        final target = _baseUrlController.text.trim();
+        setState(() {
+          _errorMessage = target.contains('10.0.2.2')
+              ? 'Tidak dapat terhubung ke server API ($target). Alamat 10.0.2.2 hanya untuk Emulator Android; untuk HP fisik via USB gunakan http://127.0.0.1:8000 (jalankan adb reverse tcp:8000 tcp:8000).'
+              : 'Tidak dapat terhubung ke server API ($target). Pastikan server Laravel aktif di port 8000 dan koneksi/USB reverse sudah terpasang.';
+        });
+      }
+    } on http.ClientException {
+      if (mounted) {
+        final target = _baseUrlController.text.trim();
+        setState(() {
+          _errorMessage = target.contains('10.0.2.2')
+              ? 'Gagal menghubungi server API ($target). Untuk HP fisik via USB gunakan http://127.0.0.1:8000 (dengan adb reverse tcp:8000 tcp:8000).'
+              : 'Gagal menghubungi server API ($target). Periksa koneksi jaringan dan Server URL API.';
+        });
       }
     } catch (e) {
       if (mounted) {
@@ -129,22 +188,81 @@ class _LoginScreenState extends State<LoginScreen> {
                             color: Colors.grey[700],
                           ),
                         ),
+                        if (widget.databaseInitError != null &&
+                            widget.databaseInitError!.isNotEmpty) ...[
+                          const SizedBox(height: 16),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.errorContainer,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(
+                                  Icons.warning_amber_rounded,
+                                  color: theme.colorScheme.onErrorContainer,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    widget.databaseInitError!,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: theme.colorScheme.onErrorContainer,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 24),
                         TextFormField(
                           controller: _baseUrlController,
+                          keyboardType: TextInputType.url,
+                          textInputAction: TextInputAction.next,
+                          autocorrect: false,
                           decoration: const InputDecoration(
                             labelText: 'Server URL API',
-                            hintText: 'http://10.0.2.2:8000',
+                            hintText: 'http://127.0.0.1:8000',
                             prefixIcon: Icon(Icons.dns_outlined),
                           ),
                           validator: (v) => (v == null || v.trim().isEmpty)
                               ? 'Server URL wajib diisi'
                               : null,
                         ),
+                        if (kDebugMode) ...[
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              ActionChip(
+                                label: const Text('HP USB (127.0.0.1)'),
+                                onPressed: () => setState(() {
+                                  _baseUrlController.text =
+                                      'http://127.0.0.1:8000';
+                                }),
+                              ),
+                              ActionChip(
+                                label: const Text('Emulator (10.0.2.2)'),
+                                onPressed: () => setState(() {
+                                  _baseUrlController.text =
+                                      'http://10.0.2.2:8000';
+                                }),
+                              ),
+                            ],
+                          ),
+                        ],
                         const SizedBox(height: 14),
                         TextFormField(
                           controller: _emailController,
                           keyboardType: TextInputType.emailAddress,
+                          textInputAction: TextInputAction.next,
+                          autocorrect: false,
+                          enableSuggestions: false,
                           decoration: const InputDecoration(
                             labelText: 'Email',
                             prefixIcon: Icon(Icons.email_outlined),
@@ -157,6 +275,10 @@ class _LoginScreenState extends State<LoginScreen> {
                         TextFormField(
                           controller: _passwordController,
                           obscureText: _obscurePassword,
+                          textInputAction: TextInputAction.done,
+                          onFieldSubmitted: (_) {
+                            if (!_isLoading) _submit();
+                          },
                           decoration: InputDecoration(
                             labelText: 'Password',
                             prefixIcon: const Icon(Icons.lock_outline),

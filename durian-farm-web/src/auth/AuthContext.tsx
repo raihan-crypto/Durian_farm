@@ -10,7 +10,7 @@ import {
 import { apiClient } from '../api/client';
 import { createAuthSession } from './authSession';
 import { tokenStorage } from './tokenStorage';
-import type { ApiUser } from '../types/api';
+import type { ApiUser, RegisterRequestPayload } from '../types/api';
 
 interface AuthState {
   user: ApiUser | null;
@@ -18,6 +18,7 @@ interface AuthState {
   permissions: string[];
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
+  register: (payload: RegisterRequestPayload) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -41,6 +42,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [session],
   );
 
+  const register = useCallback(
+    (payload: RegisterRequestPayload) => session.register(payload),
+    [session],
+  );
+
   const logout = useCallback(() => session.logout(), [session]);
 
   const value = useMemo<AuthState>(
@@ -50,9 +56,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       permissions: snapshot.permissions,
       loading: snapshot.loading,
       login,
+      register,
       logout,
     }),
-    [snapshot, login, logout],
+    [snapshot, login, register, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

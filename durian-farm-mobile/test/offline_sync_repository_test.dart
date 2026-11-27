@@ -80,6 +80,79 @@ void main() {
     await db.close();
   });
 
+  test('persists realistic Laravel bootstrap payload with string decimals (area_hectares, lat, lng)', () async {
+    final db = LocalDatabase(databasePathOverride: inMemoryDatabasePath);
+    final storage = SessionStorage();
+    final repo = OfflineSyncRepository(
+      localDatabase: db,
+      apiClient: ApiClient(),
+      sessionStorage: storage,
+    );
+
+    await repo.persistBootstrapSnapshot({
+      'villages': [
+        {
+          'id': '01a1f40f-2c8c-7db6-bf4b-b8de4d232bd8',
+          'name': 'Desa Cikidang',
+          'district': 'Cikidang',
+          'regency': 'Sukabumi',
+          'province': 'Jawa Barat',
+        },
+      ],
+      'blocks': [
+        {
+          'id': '01a1f40f-2cab-7a6a-8d56-518496094995',
+          'village_id': '01a1f40f-2c8c-7db6-bf4b-b8de4d232bd8',
+          'name': 'Blok A - Harapan',
+          'area_hectares': '12.5000',
+        },
+      ],
+      'gardens': [
+        {
+          'id': '01a1f40f-2cb6-799d-b541-145ed21e5e9a',
+          'block_id': '01a1f40f-2cab-7a6a-8d56-518496094995',
+          'name': 'Kebun Durian Bukit Makmur',
+          'area_hectares': '5.5000',
+          'latitude': '-6.9123450',
+          'longitude': '106.8234560',
+        },
+      ],
+      'durian_varieties': [
+        {'id': 'var-1', 'code': 'MK', 'name': 'Musang King'},
+      ],
+      'product_categories': [
+        {'id': 'cat-1', 'name': 'Pupuk'},
+      ],
+      'agricultural_products': [
+        {'id': 'prod-1', 'category_id': 'cat-1', 'name': 'NPK', 'unit': 'gram'},
+      ],
+      'trees': [
+        {
+          'id': 'tree-1',
+          'garden_id': '01a1f40f-2cb6-799d-b541-145ed21e5e9a',
+          'variety_id': 'var-1',
+          'tree_code': 'MK-001',
+          'tree_name': 'Pohon 1',
+          'status': 'active',
+          'qr_token': 'y4eEkxNR9GOATJ0gH0NKZt9VleADrZVq4JkbspZu',
+        },
+      ],
+      'harvest_seasons': [],
+      'harvest_sessions': [],
+    });
+
+    final gardens = await repo.getGardens();
+    final trees = await repo.getTrees();
+    expect(gardens.length, 1);
+    expect(gardens.first.areaHectares, 5.5);
+    expect(gardens.first.blockName, 'Blok A - Harapan');
+    expect(gardens.first.villageName, 'Desa Cikidang');
+    expect(trees.length, 1);
+    expect(trees.first.varietyName, 'Musang King');
+
+    await db.close();
+  });
+
   test('enqueues offline activities with client UUID and marks synced/conflict on push', () async {
     final db = LocalDatabase(databasePathOverride: inMemoryDatabasePath);
     final storage = SessionStorage();

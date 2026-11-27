@@ -28,18 +28,28 @@ class BlockController extends Controller
     public function index(Request $request): JsonResponse
     {
         $today = Carbon::today()->toDateString();
+        $user = $request->user();
+        $accessibleBlockIds = $this->territoryScope->getAccessibleBlockIds($user);
+        $accessibleGardenIds = $this->territoryScope->getAccessibleGardenIds($user);
 
         $query = Block::query()
             ->with(['village'])
             ->withCount([
-                'gardens',
-                'trees',
+                'gardens' => function (Builder $q) use ($accessibleGardenIds) {
+                    if ($accessibleGardenIds !== null) {
+                        $q->whereIn('gardens.id', $accessibleGardenIds);
+                    }
+                },
+                'trees' => function (Builder $q) use ($accessibleGardenIds) {
+                    if ($accessibleGardenIds !== null) {
+                        $q->whereIn('gardens.id', $accessibleGardenIds);
+                    }
+                },
                 'blockFarmers as active_farmers_count' => function (Builder $q) use ($today) {
                     $q->whereNull('end_date')->orWhereDate('end_date', '>=', $today);
                 },
             ]);
 
-        $accessibleBlockIds = $this->territoryScope->getAccessibleBlockIds($request->user());
         if ($accessibleBlockIds !== null) {
             $query->whereIn('blocks.id', $accessibleBlockIds);
         }
@@ -127,8 +137,16 @@ class BlockController extends Controller
                 },
             ])
             ->withCount([
-                'gardens',
-                'trees',
+                'gardens' => function (Builder $q) use ($accessibleGardenIds) {
+                    if ($accessibleGardenIds !== null) {
+                        $q->whereIn('gardens.id', $accessibleGardenIds);
+                    }
+                },
+                'trees' => function (Builder $q) use ($accessibleGardenIds) {
+                    if ($accessibleGardenIds !== null) {
+                        $q->whereIn('gardens.id', $accessibleGardenIds);
+                    }
+                },
                 'blockFarmers as active_farmers_count' => function (Builder $q) use ($today) {
                     $q->whereNull('end_date')->orWhereDate('end_date', '>=', $today);
                 },

@@ -157,6 +157,34 @@ class AuditLogAndDashboardTest extends TestCase
             ->assertStatus(200)
             ->assertJsonPath('data.territory.gardens_count', 1)
             ->assertJsonPath('data.territory.trees_count', 1)
-            ->assertJsonPath('data.harvest_totals.total_fruits', 7);
+            ->assertJsonPath('data.harvest_totals.total_fruits', 7)
+            ->assertJsonPath('data.sync_status', null);
+    }
+
+    public function test_trash_bin_api_allows_super_admin_restore_and_enforces_dependency_guard(): void
+    {
+        $village = Village::create(['name' => 'Desa Trash']);
+        $block = Block::create(['village_id' => $village->id, 'name' => 'Blok Trash']);
+        $block->delete();
+        $village->delete();
+
+        $listResp = $this->withHeader('Authorization', 'Bearer '.$this->superAdminToken)
+            ->getJson('/api/v1/trash-bin');
+
+        $listResp->assertStatus(200)
+            ->assertJsonPath('data.summary.villages', 1)
+            ->assertJsonPath('data.summary.blocks', 1);
+
+        // Force delete village fails while block still exists in trash
+        $this->withHeader('Authorization', 'Bearer '.$this->superAdminToken)
+            ->deleteJson("/api/v1/trash-bin/villages/{$village->id}")
+            ->assertStatus(422);
+
+        // Restore village succeeds
+        $this->withHeader('Authorization', 'Bearer '.$this->superAdminToken)
+            ->postJson("/api/v1/trash-bin/villages/{$village->id}/restore")
+            ->assertStatus(200);
+
+        $this->assertNull($village->fresh()->deleted_at);
     }
 }

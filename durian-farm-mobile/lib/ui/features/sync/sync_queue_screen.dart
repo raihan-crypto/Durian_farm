@@ -17,6 +17,8 @@ class SyncQueueScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -29,16 +31,81 @@ class SyncQueueScreen extends StatelessWidget {
                 : 'Kirim Antrean & Tarik Data Baru',
           ),
         ),
+        if (viewModel.statusMessage != null &&
+            viewModel.statusMessage!.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Card(
+            color: viewModel.hasLocalReadError ||
+                    viewModel.permissionDenied ||
+                    viewModel.syncState == DashboardSyncState.failed
+                ? theme.colorScheme.errorContainer
+                : Colors.blueGrey.shade50,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(
+                viewModel.statusMessage!,
+                style: TextStyle(
+                  color: viewModel.hasLocalReadError ||
+                          viewModel.permissionDenied ||
+                          viewModel.syncState == DashboardSyncState.failed
+                      ? theme.colorScheme.onErrorContainer
+                      : Colors.black87,
+                ),
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 16),
         Text(
-          'Antrean Aktivitas (${viewModel.queue.length})',
-          style: Theme.of(context)
-              .textTheme
-              .titleMedium
+          'Antrean Aktivitas (${viewModel.hasLocalReadError && viewModel.queue.isEmpty ? "—" : viewModel.queue.length})',
+          style: theme.textTheme.titleMedium
               ?.copyWith(fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 8),
-        if (viewModel.queue.isEmpty)
+        if (viewModel.isInitialLoading)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  SizedBox(width: 12),
+                  Expanded(child: Text('Memuat antrean lokal...')),
+                ],
+              ),
+            ),
+          )
+        else if (viewModel.hasLocalReadError && viewModel.queue.isEmpty)
+          Card(
+            color: theme.colorScheme.errorContainer,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Gagal membaca antrean lokal dari penyimpanan perangkat.',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: theme.colorScheme.onErrorContainer,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed:
+                        viewModel.isLoading ? null : viewModel.refreshLocalData,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Coba lagi'),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else if (viewModel.queue.isEmpty)
           const Card(
             child: Padding(
               padding: EdgeInsets.all(16),

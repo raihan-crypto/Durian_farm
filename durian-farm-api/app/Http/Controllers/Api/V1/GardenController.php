@@ -9,9 +9,11 @@ use App\Http\Requests\Api\V1\GardenRequest;
 use App\Http\Resources\Api\V1\GardenFarmerResource;
 use App\Http\Resources\Api\V1\GardenOwnerResource;
 use App\Http\Resources\Api\V1\GardenResource;
+use App\Models\Block;
 use App\Models\Garden;
 use App\Models\GardenFarmer;
 use App\Models\GardenOwner;
+use App\Models\Owner;
 use App\Services\TerritoryScopeService;
 use App\Traits\ApiResponse;
 use Illuminate\Database\Eloquent\Builder;
@@ -37,7 +39,11 @@ class GardenController extends Controller
                 'gardenOwners.owner',
                 'gardenFarmers.farmer',
             ])
-            ->withCount('trees');
+            ->withCount([
+                'trees',
+                'trees as active_trees_count' => fn (Builder $q) => $q->where('status', 'active'),
+                'trees as inactive_trees_count' => fn (Builder $q) => $q->where('status', '!=', 'active'),
+            ]);
 
         $accessibleGardenIds = $this->territoryScope->getAccessibleGardenIds($request->user());
         if ($accessibleGardenIds !== null) {
@@ -98,14 +104,37 @@ class GardenController extends Controller
     public function store(GardenRequest $request): JsonResponse
     {
         $data = $request->validated();
+        $user = $request->user();
+        $isOwnerRole = $user && ($user->hasRole('petani') || $user->hasRole('owner'));
 
-        if (! $this->territoryScope->canAccessBlock($request->user(), $data['block_id'])) {
+        if ($isOwnerRole) {
+            // Account-first Owner onboarding (PRD_KEBUN_DAN_WILAYAH §4.2):
+            // Owners with `gardens.manage` may register a new garden inside any approved block.
+            $block = Block::find($data['block_id']);
+            if (! $block || ($block->approval_status !== null && $block->approval_status !== 'approved')) {
+                return $this->errorResponse('Blok yang dipilih belum tersedia atau belum disetujui', 422);
+            }
+        } elseif (! $this->territoryScope->canAccessBlock($user, $data['block_id'])) {
             return $this->errorResponse('Anda tidak memiliki akses ke blok ini', 403);
         }
 
         $owners = $data['owners'] ?? [];
         $farmers = $data['farmers'] ?? [];
         $today = Carbon::today();
+
+        // Automatically attach the authenticated Owner (petani/owner) when creating a garden without explicit owners
+        $user = $request->user();
+        if (empty($owners) && $user && ($user->hasRole('petani') || $user->hasRole('owner'))) {
+            $ownerProfile = $user->ownerProfile ?? Owner::query()->where('user_id', $user->id)->first();
+            if ($ownerProfile) {
+                $owners = [[
+                    'owner_id' => $ownerProfile->id,
+                    'ownership_percentage' => 100,
+                    'start_date' => $today->toDateString(),
+                    'end_date' => null,
+                ]];
+            }
+        }
 
         // Validate total active ownership percentage does not exceed 100%
         $activePercentageSum = 0.0;
@@ -192,8 +221,15 @@ class GardenController extends Controller
                 'block.village',
                 'gardenOwners' => fn ($q) => $q->with('owner')->orderByDesc('start_date'),
                 'gardenFarmers' => fn ($q) => $q->with('farmer')->orderByDesc('assignment_date'),
+                'trees' => fn ($q) => $q->with('variety')->orderBy('tree_code'),
             ])
-            ->withCount(['trees', 'harvestSeasons', 'harvestSessions'])
+            ->withCount([
+                'trees',
+                'trees as active_trees_count' => fn (Builder $q) => $q->where('status', 'active'),
+                'trees as inactive_trees_count' => fn (Builder $q) => $q->where('status', '!=', 'active'),
+                'harvestSeasons',
+                'harvestSessions',
+            ])
             ->find($id);
 
         if (! $garden) {

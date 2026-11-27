@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import '../local/local_database.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
@@ -44,6 +45,19 @@ class AuthRepository {
       roles: roles,
     );
 
+    // Isolate master territory cache per user account while strictly preserving
+    // sync_queue & photo_queue (MOBILE_SQLITE_SCHEMA.md §6 & RSK-01).
+    final previousCacheOwner = await sessionStorage.getCacheOwnerUserId();
+    if (previousCacheOwner != null && previousCacheOwner != session.userId) {
+      try {
+        await localDatabase.clearScopedMasterCache();
+      } catch (e) {
+        debugPrint('AuthRepository account-switch master cache clear warning: $e');
+      }
+      await sessionStorage.clearCacheOwnerUserId();
+      await sessionStorage.clearLastSyncAt();
+    }
+
     await sessionStorage.saveSession(session);
     return session;
   }
@@ -61,8 +75,8 @@ class AuthRepository {
     if (session != null) {
       try {
         await apiClient.logout(baseUrl: baseUrl, token: session.token);
-      } catch (_) {
-        // Offline logout still clears local credentials safely without network.
+      } catch (e) {
+        debugPrint('Offline/best-effort remote token revoke skipped: $e');
       }
     }
     await sessionStorage.clearSession();

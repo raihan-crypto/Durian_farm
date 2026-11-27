@@ -6,7 +6,7 @@
 
 - [`ERD.md`](./ERD.md) — Entity-Relationship Diagram terverifikasi (37 tabel domain + composite FKs + relasi polimorfik).
 - [`DATA_DICTIONARY.md`](./DATA_DICTIONARY.md) — Kamus data lengkap seluruh 45 tabel (37 domain + 8 framework/Sanctum), tipe kunci, constraint, index, soft delete, dan gap integritas.
-- `MOBILE_SQLITE_SCHEMA.md` — `NOT_VERIFIED` *(belum diaudit pada Phase 2; skema SQLite lokal berada di `durian-farm-api/mobile/lib/` dan dijadwalkan pada audit mobile terpisah).*
+- [`MOBILE_SQLITE_SCHEMA.md`](./MOBILE_SQLITE_SCHEMA.md) — skema lokal versi 2, migrasi, driver per platform, dan penanganan error; diverifikasi terhadap `durian-farm-mobile/lib/` pada 2026-11-26. Audit runtime di perangkat fisik belum dilakukan.
 
 ## Catatan Lingkungan Baseline
 

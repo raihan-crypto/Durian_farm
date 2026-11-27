@@ -272,4 +272,39 @@ class TreeQrCodeAndPublicPageTest extends TestCase
         $ownerUser = User::where('email', 'pemilik@durianfarm.test')->first();
         $this->assertTrue($ownerUser->hasRole('owner'));
     }
+
+    public function test_batch_qr_code_endpoint_supports_inline_svg_and_enforces_admin_for_regenerate(): void
+    {
+        $batchResp = $this->withHeader('Authorization', 'Bearer '.$this->adminToken)
+            ->postJson('/api/v1/trees/qr-codes/batch', [
+                'mode' => 'ensure',
+                'include_svg' => true,
+                'size' => 220,
+            ]);
+
+        $batchResp->assertStatus(200)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.summary.total', 1)
+            ->assertJsonPath('data.summary.created', 1);
+
+        $svgMarkup = (string) $batchResp->json('data.items.0.svg');
+        $this->assertStringContainsString('<svg', $svgMarkup);
+
+        // Non-admin with trees.manage cannot run bulk regenerate
+        $petaniRole = Role::where('name', 'petani')->firstOrFail();
+        $ownerUser = User::create([
+            'name' => 'Owner QR Test',
+            'email' => 'owner.qr.batch@durianfarm.test',
+            'password' => Hash::make('password123'),
+            'is_active' => true,
+        ]);
+        $ownerUser->roles()->attach($petaniRole->id);
+        $ownerToken = $ownerUser->createToken('owner-qr')->plainTextToken;
+
+        $this->app['auth']->forgetGuards();
+
+        $this->withHeader('Authorization', 'Bearer '.$ownerToken)
+            ->postJson('/api/v1/trees/qr-codes/batch', ['mode' => 'regenerate'])
+            ->assertStatus(403);
+    }
 }

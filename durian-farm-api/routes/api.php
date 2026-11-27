@@ -25,6 +25,7 @@ use App\Http\Controllers\Api\V1\PublicTreeController;
 use App\Http\Controllers\Api\V1\RbacController;
 use App\Http\Controllers\Api\V1\SprayingRecordController;
 use App\Http\Controllers\Api\V1\SyncController;
+use App\Http\Controllers\Api\V1\TrashBinController;
 use App\Http\Controllers\Api\V1\TreeController;
 use App\Http\Controllers\Api\V1\TreeMeasurementController;
 use App\Http\Controllers\Api\V1\TreePhotoController;
@@ -35,9 +36,13 @@ use App\Http\Controllers\Api\V1\WeatherController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
-    // Public authentication endpoint (rate-limited against brute force)
+    // Public authentication endpoints (rate-limited)
     Route::post('/auth/login', [AuthController::class, 'login'])
         ->middleware('throttle:auth-login');
+    Route::post('/auth/register', [AuthController::class, 'register'])
+        ->middleware('throttle:auth-register');
+    Route::get('/public/registration-options', [AuthController::class, 'registrationOptions'])
+        ->middleware('throttle:public-tree');
 
     // Public tree information via QR Code token (rate-limited, SRS 10 & 16.3)
     Route::get('/public/trees/{token}', [PublicTreeController::class, 'show'])
@@ -75,6 +80,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/my-assignments', [FarmerController::class, 'myAssignments']);
 
         // Villages management
+        Route::get('/villages/reference-catalog', [VillageController::class, 'referenceCatalog'])->middleware('permission:territory.view');
         Route::get('/villages', [VillageController::class, 'index'])->middleware('permission:territory.view');
         Route::post('/villages', [VillageController::class, 'store'])->middleware('permission:territory.manage');
         Route::get('/villages/{id}', [VillageController::class, 'show'])->middleware('permission:territory.view');
@@ -153,6 +159,7 @@ Route::prefix('v1')->group(function () {
         Route::delete('/trees/{id}/photos/{photoId}', [TreePhotoController::class, 'destroy'])->middleware('permission:trees.manage');
 
         // Tree QR Code
+        Route::post('/trees/qr-codes/batch', [TreeQrCodeController::class, 'batchGenerate'])->middleware('permission:trees.manage');
         Route::get('/trees/{id}/qr-code', [TreeQrCodeController::class, 'show'])->middleware('permission:trees.view');
         Route::put('/trees/{id}/qr-code', [TreeQrCodeController::class, 'update'])->middleware('permission:trees.manage');
         Route::post('/trees/{id}/qr-code/regenerate', [TreeQrCodeController::class, 'regenerate'])->middleware('permission:trees.manage');
@@ -257,8 +264,12 @@ Route::prefix('v1')->group(function () {
         Route::put('/iot-devices/{id}', [IotDeviceController::class, 'update'])->middleware('permission:territory.manage');
         Route::get('/iot-devices/{id}/telemetry', [IotDeviceController::class, 'telemetry'])->middleware('permission:territory.view');
 
-        // Immutable audit logs (SRS Bab 17)
+        // Immutable audit logs & Super Admin Trash Bin (SRS Bab 17 & PRD §4.9)
         Route::get('/audit-logs', [AuditLogController::class, 'index'])->middleware('permission:audit.view');
         Route::get('/audit-logs/{id}', [AuditLogController::class, 'show'])->middleware('permission:audit.view');
+        Route::get('/trash-bin', [TrashBinController::class, 'index'])->middleware('permission:audit.view');
+        Route::post('/trash-bin/prune', [TrashBinController::class, 'prune'])->middleware('permission:audit.view');
+        Route::post('/trash-bin/{entity}/{id}/restore', [TrashBinController::class, 'restore'])->middleware('permission:audit.view');
+        Route::delete('/trash-bin/{entity}/{id}', [TrashBinController::class, 'forceDelete'])->middleware('permission:audit.view');
     });
 });

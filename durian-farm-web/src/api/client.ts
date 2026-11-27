@@ -1,6 +1,47 @@
 import { env } from '../config/env';
 import { tokenStorage, type TokenStorage } from '../auth/tokenStorage';
-import type { ApiEnvelope, DashboardSummary, LoginPayload, MePayload } from '../types/api';
+import type {
+  ActivityRecordItem,
+  AgriculturalProductItem,
+  ApiEnvelope,
+  AuditLogItem,
+  BatchQrResponse,
+  BlockItem,
+  DashboardSummary,
+  DurianVarietyItem,
+  FarmerAssignmentSummary,
+  FarmerItem,
+  GardenItem,
+  GardenOwnerSummary,
+  HarvestRecordItem,
+  HarvestSeasonItem,
+  HarvestSessionItem,
+  HarvestSummaryPayload,
+  IotDeviceItem,
+  LoginPayload,
+  MePayload,
+  OrganizationItem,
+  OwnerItem,
+  PaginatedResponse,
+  ProductCategoryItem,
+  PublicTreePayload,
+  QrPublicFieldsMeta,
+  RegisterPayload,
+  RegisterRequestPayload,
+  RegistrationOptionsPayload,
+  RoleItem,
+  SyncLogItem,
+  TrashBinPayload,
+  TreeHistoryPayload,
+  TreeItem,
+  TreeMeasurementItem,
+  TreePhotoItem,
+  TreeQrCodeItem,
+  UserListItem,
+  VillageItem,
+  VillageReferenceCatalogPayload,
+  WeatherRecordItem,
+} from '../types/api';
 
 export class ApiError extends Error {
   status: number;
@@ -22,12 +63,218 @@ export interface ApiClientOptions {
   fetchImpl?: typeof fetch;
 }
 
+export interface ListQueryParams {
+  search?: string;
+  page?: number;
+  per_page?: number;
+  village_id?: string;
+  block_id?: string;
+  garden_id?: string;
+  tree_id?: string;
+  variety_id?: string;
+  category_id?: string;
+  status?: string;
+  role?: string;
+  is_active?: boolean | string;
+  from_date?: string;
+  to_date?: string;
+  action?: string;
+  table_name?: string;
+  sync_status?: string;
+  entity_type?: string;
+}
+
 export interface ApiClient {
   onUnauthorized(listener: UnauthorizedListener): () => void;
   login(email: string, password: string): Promise<LoginPayload>;
+  register(payload: RegisterRequestPayload): Promise<RegisterPayload>;
+  registrationOptions(): Promise<RegistrationOptionsPayload>;
   me(): Promise<MePayload>;
   logout(): Promise<void>;
-  dashboardSummary(): Promise<DashboardSummary>;
+  dashboardSummary(options?: { fresh?: boolean; signal?: AbortSignal }): Promise<DashboardSummary>;
+  publicTree(token: string): Promise<PublicTreePayload>;
+
+  // Villages
+  villageReferenceCatalog(signal?: AbortSignal): Promise<VillageReferenceCatalogPayload>;
+  villages(params?: ListQueryParams, signal?: AbortSignal): Promise<PaginatedResponse<VillageItem>>;
+  villageDetail(id: string, signal?: AbortSignal): Promise<VillageItem>;
+  createVillage(payload: { name: string; district?: string; regency?: string; province?: string }): Promise<VillageItem>;
+  updateVillage(id: string, payload: { name: string; district?: string; regency?: string; province?: string }): Promise<VillageItem>;
+  deleteVillage(id: string): Promise<void>;
+
+  // Blocks & Block Assignments
+  blocks(params?: ListQueryParams, signal?: AbortSignal): Promise<PaginatedResponse<BlockItem>>;
+  blockDetail(id: string, signal?: AbortSignal): Promise<BlockItem>;
+  createBlock(payload: { village_id: string; name: string; area_hectares?: number | null; description?: string }): Promise<BlockItem>;
+  updateBlock(id: string, payload: { village_id: string; name: string; area_hectares?: number | null; description?: string }): Promise<BlockItem>;
+  deleteBlock(id: string): Promise<void>;
+  approveBlock(id: string): Promise<BlockItem | null>;
+  rejectBlock(id: string): Promise<BlockItem | null>;
+  blockFarmers(blockId: string, signal?: AbortSignal): Promise<FarmerAssignmentSummary[]>;
+  assignBlockFarmer(blockId: string, payload: { farmer_id: string; assignment_date?: string; end_date?: string | null }): Promise<FarmerAssignmentSummary>;
+  removeBlockFarmer(blockId: string, assignmentId: string): Promise<void>;
+
+  // Gardens, Ownerships & Farmer Assignments
+  gardens(params?: ListQueryParams, signal?: AbortSignal): Promise<PaginatedResponse<GardenItem>>;
+  gardenDetail(id: string, signal?: AbortSignal): Promise<GardenItem>;
+  createGarden(payload: {
+    block_id: string;
+    name: string;
+    area_hectares?: number | null;
+    address?: string;
+    latitude?: number | null;
+    longitude?: number | null;
+    description?: string;
+  }): Promise<GardenItem>;
+  updateGarden(
+    id: string,
+    payload: {
+      block_id: string;
+      name: string;
+      area_hectares?: number | null;
+      address?: string;
+      latitude?: number | null;
+      longitude?: number | null;
+      description?: string;
+    },
+  ): Promise<GardenItem>;
+  deleteGarden(id: string): Promise<void>;
+  gardenOwners(gardenId: string, signal?: AbortSignal): Promise<GardenOwnerSummary[]>;
+  assignGardenOwner(gardenId: string, payload: { owner_id: string; ownership_percentage?: number | null; start_date?: string; end_date?: string | null }): Promise<GardenOwnerSummary>;
+  removeGardenOwner(gardenId: string, ownershipId: string): Promise<void>;
+  gardenFarmers(gardenId: string, signal?: AbortSignal): Promise<FarmerAssignmentSummary[]>;
+  assignGardenFarmer(gardenId: string, payload: { farmer_id: string; assignment_date?: string; end_date?: string | null }): Promise<FarmerAssignmentSummary>;
+  removeGardenFarmer(gardenId: string, assignmentId: string): Promise<void>;
+
+  // Varieties
+  varieties(params?: Record<string, string | number | undefined>, signal?: AbortSignal): Promise<PaginatedResponse<DurianVarietyItem>>;
+  createVariety(payload: { code?: string; name: string; origin?: string; description?: string; characteristics?: string }): Promise<DurianVarietyItem>;
+  updateVariety(id: string, payload: { code?: string; name: string; origin?: string; description?: string; characteristics?: string }): Promise<DurianVarietyItem>;
+  deleteVariety(id: string): Promise<void>;
+
+  // Trees, Measurements, Photos & QR Optimization
+  trees(params?: Record<string, string | number | undefined>, signal?: AbortSignal): Promise<PaginatedResponse<TreeItem>>;
+  treeDetail(id: string, signal?: AbortSignal): Promise<TreeItem>;
+  createTree(payload: { garden_id: string; variety_id?: string | null; tree_name?: string; planted_at?: string | null; planting_age_months?: number | null; status?: string; notes?: string }): Promise<TreeItem>;
+  updateTree(id: string, payload: { garden_id: string; variety_id?: string | null; tree_name?: string; planted_at?: string | null; planting_age_months?: number | null; status?: string; notes?: string }): Promise<TreeItem>;
+  deleteTree(id: string): Promise<void>;
+  treeHistory(id: string, signal?: AbortSignal): Promise<TreeHistoryPayload>;
+  treeMeasurements(id: string, signal?: AbortSignal): Promise<PaginatedResponse<TreeMeasurementItem>>;
+  createTreeMeasurement(payload: { tree_id: string; measured_at: string; height_m?: number | null; diameter_cm?: number | null; canopy_width_m?: number | null; notes?: string }): Promise<TreeMeasurementItem>;
+  uploadTreePhoto(treeId: string, file: File, caption?: string): Promise<TreePhotoItem>;
+  deleteTreePhoto(treeId: string, photoId: string): Promise<void>;
+  qrPublicFieldsMeta(signal?: AbortSignal): Promise<QrPublicFieldsMeta>;
+  treeQrCode(id: string, signal?: AbortSignal): Promise<TreeQrCodeItem>;
+  updateTreeQrCode(id: string, payload: { is_active?: boolean; public_fields?: string[] | null }): Promise<TreeQrCodeItem>;
+  regenerateTreeQrCode(id: string): Promise<TreeQrCodeItem>;
+  fetchTreeQrImageBlob(id: string, options?: { format?: 'svg' | 'png'; size?: number; signal?: AbortSignal }): Promise<Blob>;
+  batchTreeQrCodes(payload: {
+    mode?: 'ensure' | 'regenerate';
+    village_id?: string;
+    block_id?: string;
+    garden_id?: string;
+    tree_ids?: string[];
+    include_svg?: boolean;
+    size?: number;
+  }): Promise<BatchQrResponse>;
+
+  // Product Categories & Agricultural Products
+  productCategories(params?: ListQueryParams, signal?: AbortSignal): Promise<PaginatedResponse<ProductCategoryItem>>;
+  createProductCategory(payload: { name: string; description?: string; is_active?: boolean }): Promise<ProductCategoryItem>;
+  updateProductCategory(id: string, payload: { name: string; description?: string; is_active?: boolean }): Promise<ProductCategoryItem>;
+  deleteProductCategory(id: string): Promise<void>;
+  products(params?: ListQueryParams, signal?: AbortSignal): Promise<PaginatedResponse<AgriculturalProductItem>>;
+  createProduct(payload: { category_id?: string | null; name: string; brand?: string; active_ingredient?: string; unit?: string; description?: string; is_active?: boolean }): Promise<AgriculturalProductItem>;
+  updateProduct(id: string, payload: { category_id?: string | null; name: string; brand?: string; active_ingredient?: string; unit?: string; description?: string; is_active?: boolean }): Promise<AgriculturalProductItem>;
+  deleteProduct(id: string): Promise<void>;
+
+  // Plantation Activities
+  activities(kind: 'fertilization' | 'spraying' | 'flowering' | 'fruit_development', params?: ListQueryParams, signal?: AbortSignal): Promise<PaginatedResponse<ActivityRecordItem>>;
+  createActivity(kind: 'fertilization' | 'spraying' | 'flowering' | 'fruit_development', payload: Record<string, unknown>): Promise<ActivityRecordItem>;
+
+  // Harvest & Reports
+  harvestSeasons(params?: ListQueryParams, signal?: AbortSignal): Promise<PaginatedResponse<HarvestSeasonItem>>;
+  createHarvestSeason(payload: { garden_id: string; name: string; start_date: string; end_date?: string | null; status?: string; notes?: string }): Promise<HarvestSeasonItem>;
+  updateHarvestSeason(id: string, payload: { garden_id: string; name: string; start_date: string; end_date?: string | null; status?: string; notes?: string }): Promise<HarvestSeasonItem>;
+  deleteHarvestSeason(id: string): Promise<void>;
+  harvestSessions(params?: ListQueryParams, signal?: AbortSignal): Promise<PaginatedResponse<HarvestSessionItem>>;
+  createHarvestSession(payload: { season_id: string; garden_id?: string; harvest_date: string; session_name?: string; weather_condition?: string; notes?: string }): Promise<HarvestSessionItem>;
+  deleteHarvestSession(id: string): Promise<void>;
+  harvestRecords(params?: ListQueryParams, signal?: AbortSignal): Promise<PaginatedResponse<HarvestRecordItem>>;
+  createHarvestRecord(payload: {
+    session_id: string;
+    tree_id: string;
+    fruit_count?: number;
+    total_weight_kg?: number;
+    notes?: string;
+    details?: Array<{ fruit_grade?: string; fruit_count: number; weight_kg: number; notes?: string }>;
+  }): Promise<HarvestRecordItem>;
+  harvestSummary(params?: Record<string, string | undefined>, signal?: AbortSignal): Promise<HarvestSummaryPayload>;
+  exportHarvestCsv(params?: Record<string, string | undefined>): Promise<string>;
+
+  // Actors (Owners & Farmers)
+  owners(params?: ListQueryParams, signal?: AbortSignal): Promise<PaginatedResponse<OwnerItem>>;
+  createOwner(payload: { name: string; owner_type?: string; phone?: string; email?: string; address?: string }): Promise<OwnerItem>;
+  updateOwner(id: string, payload: { name: string; owner_type?: string; phone?: string; email?: string; address?: string }): Promise<OwnerItem>;
+  deleteOwner(id: string): Promise<void>;
+  farmers(params?: ListQueryParams, signal?: AbortSignal): Promise<PaginatedResponse<FarmerItem>>;
+  createFarmer(payload: { name: string; phone?: string; email?: string; address?: string }): Promise<FarmerItem>;
+  updateFarmer(id: string, payload: { name: string; phone?: string; email?: string; address?: string }): Promise<FarmerItem>;
+  deleteFarmer(id: string): Promise<void>;
+
+  // Admin, Sync Logs & Trash Bin
+  users(params?: ListQueryParams, signal?: AbortSignal): Promise<PaginatedResponse<UserListItem>>;
+  createUser(payload: { name: string; email: string; phone?: string; password: string; organization_id?: string | null; role_names?: string[]; is_active?: boolean }): Promise<UserListItem>;
+  updateUser(id: string, payload: { name?: string; email?: string; phone?: string; password?: string; organization_id?: string | null; role_names?: string[]; is_active?: boolean }): Promise<UserListItem>;
+  deactivateUser(id: string): Promise<void>;
+  organizations(params?: ListQueryParams, signal?: AbortSignal): Promise<PaginatedResponse<OrganizationItem>>;
+  createOrganization(payload: { name: string; code?: string; address?: string }): Promise<OrganizationItem>;
+  roles(signal?: AbortSignal): Promise<RoleItem[]>;
+  auditLogs(params?: ListQueryParams, signal?: AbortSignal): Promise<PaginatedResponse<AuditLogItem>>;
+  syncLogs(params?: ListQueryParams, signal?: AbortSignal): Promise<PaginatedResponse<SyncLogItem>>;
+  trashBin(entity?: string, signal?: AbortSignal): Promise<TrashBinPayload>;
+  restoreTrashItem(entity: string, id: string): Promise<{ entity: string; id: string; name: string }>;
+  forceDeleteTrashItem(entity: string, id: string): Promise<void>;
+  pruneTrashBin(): Promise<{ summary: string }>;
+
+  // Weather & IoT
+  weatherList(params?: ListQueryParams, signal?: AbortSignal): Promise<PaginatedResponse<WeatherRecordItem>>;
+  weatherLatest(gardenId?: string, signal?: AbortSignal): Promise<WeatherRecordItem | null>;
+  weatherFetch(payload: { garden_id?: string; monitoring_area_id?: string; queue?: boolean }): Promise<WeatherRecordItem | null>;
+  iotDevices(params?: ListQueryParams, signal?: AbortSignal): Promise<PaginatedResponse<IotDeviceItem>>;
+}
+
+/**
+ * Extracts a 40-char QR token whether the user pastes a raw token or a full `/t/{token}` URL.
+ */
+export function extractPublicTreeToken(input: string): string {
+  const trimmed = input.trim();
+  if (!trimmed) {
+    return '';
+  }
+
+  const match = trimmed.match(/\/t\/([A-Za-z0-9]+)(?:[/?#]|$)/);
+  if (match?.[1]) {
+    return match[1];
+  }
+
+  return trimmed;
+}
+
+function toQueryString(params?: ListQueryParams | Record<string, string | number | boolean | undefined>): string {
+  if (!params) {
+    return '';
+  }
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null) continue;
+    const str = String(value).trim();
+    if (str) {
+      search.set(key, str);
+    }
+  }
+  const qs = search.toString();
+  return qs ? `?${qs}` : '';
 }
 
 export function createApiClient(options: ApiClientOptions = {}): ApiClient {
@@ -54,7 +301,8 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   async function request<T>(path: string, init: RequestInit = {}, auth = true): Promise<T> {
     const headers = new Headers(init.headers);
     headers.set('Accept', 'application/json');
-    if (init.body && !headers.has('Content-Type')) {
+    const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
+    if (init.body && !isFormData && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json');
     }
     if (auth) {
@@ -67,7 +315,10 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     let response: Response;
     try {
       response = await fetchImpl(`${baseUrl}${path}`, { ...init, headers });
-    } catch {
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
       throw new ApiError('Tidak dapat terhubung ke server API. Periksa koneksi dan URL server.', 0);
     }
 
@@ -109,6 +360,21 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       );
     },
 
+    register(payload: RegisterRequestPayload): Promise<RegisterPayload> {
+      return request<RegisterPayload>(
+        '/api/v1/auth/register',
+        {
+          method: 'POST',
+          body: JSON.stringify({ device_name: 'durian-farm-web', ...payload }),
+        },
+        false,
+      );
+    },
+
+    registrationOptions(): Promise<RegistrationOptionsPayload> {
+      return request<RegistrationOptionsPayload>('/api/v1/public/registration-options', { method: 'GET' }, false);
+    },
+
     me(): Promise<MePayload> {
       return request<MePayload>('/api/v1/auth/me', { method: 'GET' }, true);
     },
@@ -117,8 +383,377 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       return request<void>('/api/v1/auth/logout', { method: 'POST' }, true);
     },
 
-    dashboardSummary(): Promise<DashboardSummary> {
-      return request<DashboardSummary>('/api/v1/dashboard/summary', { method: 'GET' }, true);
+    dashboardSummary(reqOptions?: { fresh?: boolean; signal?: AbortSignal }): Promise<DashboardSummary> {
+      const query = reqOptions?.fresh ? '?fresh=1' : '';
+      return request<DashboardSummary>(`/api/v1/dashboard/summary${query}`, { method: 'GET', signal: reqOptions?.signal }, true);
+    },
+
+    publicTree(token: string): Promise<PublicTreePayload> {
+      const normalized = extractPublicTreeToken(token);
+      return request<PublicTreePayload>(`/api/v1/public/trees/${encodeURIComponent(normalized)}`, { method: 'GET' }, false);
+    },
+
+    // Villages
+    villageReferenceCatalog(signal?: AbortSignal) {
+      return request<VillageReferenceCatalogPayload>(
+        '/api/v1/villages/reference-catalog',
+        { method: 'GET', signal },
+        true,
+      );
+    },
+    villages(params?: ListQueryParams, signal?: AbortSignal) {
+      return request<PaginatedResponse<VillageItem>>(`/api/v1/villages${toQueryString(params)}`, { method: 'GET', signal }, true);
+    },
+    villageDetail(id: string, signal?: AbortSignal) {
+      return request<VillageItem>(`/api/v1/villages/${encodeURIComponent(id)}`, { method: 'GET', signal }, true);
+    },
+    createVillage(payload) {
+      return request<VillageItem>('/api/v1/villages', { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+    updateVillage(id, payload) {
+      return request<VillageItem>(`/api/v1/villages/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) }, true);
+    },
+    deleteVillage(id) {
+      return request<void>(`/api/v1/villages/${encodeURIComponent(id)}`, { method: 'DELETE' }, true);
+    },
+
+    // Blocks
+    blocks(params?: ListQueryParams, signal?: AbortSignal) {
+      return request<PaginatedResponse<BlockItem>>(`/api/v1/blocks${toQueryString(params)}`, { method: 'GET', signal }, true);
+    },
+    blockDetail(id: string, signal?: AbortSignal) {
+      return request<BlockItem>(`/api/v1/blocks/${encodeURIComponent(id)}`, { method: 'GET', signal }, true);
+    },
+    createBlock(payload) {
+      return request<BlockItem>('/api/v1/blocks', { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+    updateBlock(id, payload) {
+      return request<BlockItem>(`/api/v1/blocks/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) }, true);
+    },
+    deleteBlock(id) {
+      return request<void>(`/api/v1/blocks/${encodeURIComponent(id)}`, { method: 'DELETE' }, true);
+    },
+    approveBlock(id) {
+      return request<BlockItem | null>(`/api/v1/blocks/${encodeURIComponent(id)}/approve`, { method: 'POST' }, true);
+    },
+    rejectBlock(id) {
+      return request<BlockItem | null>(`/api/v1/blocks/${encodeURIComponent(id)}/reject`, { method: 'POST' }, true);
+    },
+    blockFarmers(blockId, signal) {
+      return request<FarmerAssignmentSummary[]>(`/api/v1/blocks/${encodeURIComponent(blockId)}/farmers`, { method: 'GET', signal }, true);
+    },
+    assignBlockFarmer(blockId, payload) {
+      return request<FarmerAssignmentSummary>(`/api/v1/blocks/${encodeURIComponent(blockId)}/farmers`, { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+    removeBlockFarmer(blockId, assignmentId) {
+      return request<void>(`/api/v1/blocks/${encodeURIComponent(blockId)}/farmers/${encodeURIComponent(assignmentId)}`, { method: 'DELETE' }, true);
+    },
+
+    // Gardens
+    gardens(params?: ListQueryParams, signal?: AbortSignal) {
+      return request<PaginatedResponse<GardenItem>>(`/api/v1/gardens${toQueryString(params)}`, { method: 'GET', signal }, true);
+    },
+    gardenDetail(id: string, signal?: AbortSignal) {
+      return request<GardenItem>(`/api/v1/gardens/${encodeURIComponent(id)}`, { method: 'GET', signal }, true);
+    },
+    createGarden(payload) {
+      return request<GardenItem>('/api/v1/gardens', { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+    updateGarden(id, payload) {
+      return request<GardenItem>(`/api/v1/gardens/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) }, true);
+    },
+    deleteGarden(id) {
+      return request<void>(`/api/v1/gardens/${encodeURIComponent(id)}`, { method: 'DELETE' }, true);
+    },
+    gardenOwners(gardenId, signal) {
+      return request<GardenOwnerSummary[]>(`/api/v1/gardens/${encodeURIComponent(gardenId)}/owners`, { method: 'GET', signal }, true);
+    },
+    assignGardenOwner(gardenId, payload) {
+      return request<GardenOwnerSummary>(`/api/v1/gardens/${encodeURIComponent(gardenId)}/owners`, { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+    removeGardenOwner(gardenId, ownershipId) {
+      return request<void>(`/api/v1/gardens/${encodeURIComponent(gardenId)}/owners/${encodeURIComponent(ownershipId)}`, { method: 'DELETE' }, true);
+    },
+    gardenFarmers(gardenId, signal) {
+      return request<FarmerAssignmentSummary[]>(`/api/v1/gardens/${encodeURIComponent(gardenId)}/farmers`, { method: 'GET', signal }, true);
+    },
+    assignGardenFarmer(gardenId, payload) {
+      return request<FarmerAssignmentSummary>(`/api/v1/gardens/${encodeURIComponent(gardenId)}/farmers`, { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+    removeGardenFarmer(gardenId, assignmentId) {
+      return request<void>(`/api/v1/gardens/${encodeURIComponent(gardenId)}/farmers/${encodeURIComponent(assignmentId)}`, { method: 'DELETE' }, true);
+    },
+
+    // Varieties
+    varieties(params, signal) {
+      return request<PaginatedResponse<DurianVarietyItem>>(`/api/v1/durian-varieties${toQueryString(params)}`, { method: 'GET', signal }, true);
+    },
+    createVariety(payload) {
+      return request<DurianVarietyItem>('/api/v1/durian-varieties', { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+    updateVariety(id, payload) {
+      return request<DurianVarietyItem>(`/api/v1/durian-varieties/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) }, true);
+    },
+    deleteVariety(id) {
+      return request<void>(`/api/v1/durian-varieties/${encodeURIComponent(id)}`, { method: 'DELETE' }, true);
+    },
+
+    // Trees, Measurements, Photos & QR
+    trees(params, signal) {
+      return request<PaginatedResponse<TreeItem>>(`/api/v1/trees${toQueryString(params)}`, { method: 'GET', signal }, true);
+    },
+    treeDetail(id, signal) {
+      return request<TreeItem>(`/api/v1/trees/${encodeURIComponent(id)}`, { method: 'GET', signal }, true);
+    },
+    createTree(payload) {
+      return request<TreeItem>('/api/v1/trees', { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+    updateTree(id, payload) {
+      return request<TreeItem>(`/api/v1/trees/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) }, true);
+    },
+    deleteTree(id) {
+      return request<void>(`/api/v1/trees/${encodeURIComponent(id)}`, { method: 'DELETE' }, true);
+    },
+    treeHistory(id, signal) {
+      return request<TreeHistoryPayload>(`/api/v1/trees/${encodeURIComponent(id)}/history`, { method: 'GET', signal }, true);
+    },
+    treeMeasurements(id, signal) {
+      return request<PaginatedResponse<TreeMeasurementItem>>(`/api/v1/trees/${encodeURIComponent(id)}/measurements?per_page=30`, { method: 'GET', signal }, true);
+    },
+    createTreeMeasurement(payload) {
+      return request<TreeMeasurementItem>('/api/v1/tree-measurements', { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+    uploadTreePhoto(treeId, file, caption) {
+      const formData = new FormData();
+      formData.append('photo', file);
+      if (caption?.trim()) {
+        formData.append('caption', caption.trim());
+      }
+      return request<TreePhotoItem>(`/api/v1/trees/${encodeURIComponent(treeId)}/photos`, { method: 'POST', body: formData }, true);
+    },
+    deleteTreePhoto(treeId, photoId) {
+      return request<void>(`/api/v1/trees/${encodeURIComponent(treeId)}/photos/${encodeURIComponent(photoId)}`, { method: 'DELETE' }, true);
+    },
+    qrPublicFieldsMeta(signal) {
+      return request<QrPublicFieldsMeta>('/api/v1/trees/qr-public-fields', { method: 'GET', signal }, true);
+    },
+    treeQrCode(id, signal) {
+      return request<TreeQrCodeItem>(`/api/v1/trees/${encodeURIComponent(id)}/qr-code`, { method: 'GET', signal }, true);
+    },
+    updateTreeQrCode(id, payload) {
+      return request<TreeQrCodeItem>(`/api/v1/trees/${encodeURIComponent(id)}/qr-code`, { method: 'PUT', body: JSON.stringify(payload) }, true);
+    },
+    regenerateTreeQrCode(id) {
+      return request<TreeQrCodeItem>(`/api/v1/trees/${encodeURIComponent(id)}/qr-code/regenerate`, { method: 'POST' }, true);
+    },
+    async fetchTreeQrImageBlob(id, reqOptions = {}): Promise<Blob> {
+      const format = reqOptions.format ?? 'svg';
+      const size = reqOptions.size ?? 320;
+      const headers = new Headers();
+      const token = storage.get();
+      if (token) {
+        headers.set('Authorization', `Bearer ${token}`);
+      }
+      const res = await fetchImpl(
+        `${baseUrl}/api/v1/trees/${encodeURIComponent(id)}/qr-code/image?format=${encodeURIComponent(format)}&size=${encodeURIComponent(String(size))}`,
+        { method: 'GET', headers, signal: reqOptions.signal },
+      );
+      if (!res.ok) {
+        if (res.status === 401) {
+          storage.clear();
+          notifyUnauthorized();
+        }
+        throw new ApiError(`Gagal mengambil gambar QR Code (${res.status})`, res.status);
+      }
+      return res.blob();
+    },
+    batchTreeQrCodes(payload) {
+      return request<BatchQrResponse>('/api/v1/trees/qr-codes/batch', { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+
+    // Product Categories & Agricultural Products
+    productCategories(params, signal) {
+      return request<PaginatedResponse<ProductCategoryItem>>(`/api/v1/product-categories${toQueryString(params)}`, { method: 'GET', signal }, true);
+    },
+    createProductCategory(payload) {
+      return request<ProductCategoryItem>('/api/v1/product-categories', { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+    updateProductCategory(id, payload) {
+      return request<ProductCategoryItem>(`/api/v1/product-categories/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) }, true);
+    },
+    deleteProductCategory(id) {
+      return request<void>(`/api/v1/product-categories/${encodeURIComponent(id)}`, { method: 'DELETE' }, true);
+    },
+    products(params, signal) {
+      return request<PaginatedResponse<AgriculturalProductItem>>(`/api/v1/agricultural-products${toQueryString(params)}`, { method: 'GET', signal }, true);
+    },
+    createProduct(payload) {
+      return request<AgriculturalProductItem>('/api/v1/agricultural-products', { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+    updateProduct(id, payload) {
+      return request<AgriculturalProductItem>(`/api/v1/agricultural-products/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) }, true);
+    },
+    deleteProduct(id) {
+      return request<void>(`/api/v1/agricultural-products/${encodeURIComponent(id)}`, { method: 'DELETE' }, true);
+    },
+
+    // Plantation Activities
+    activities(kind, params, signal) {
+      const pathMap = {
+        fertilization: '/api/v1/fertilization-records',
+        spraying: '/api/v1/spraying-records',
+        flowering: '/api/v1/flowering-records',
+        fruit_development: '/api/v1/fruit-development-records',
+      };
+      return request<PaginatedResponse<ActivityRecordItem>>(`${pathMap[kind]}${toQueryString(params)}`, { method: 'GET', signal }, true);
+    },
+    createActivity(kind, payload) {
+      const pathMap = {
+        fertilization: '/api/v1/fertilization-records',
+        spraying: '/api/v1/spraying-records',
+        flowering: '/api/v1/flowering-records',
+        fruit_development: '/api/v1/fruit-development-records',
+      };
+      return request<ActivityRecordItem>(pathMap[kind], { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+
+    // Harvest & Reports
+    harvestSeasons(params, signal) {
+      return request<PaginatedResponse<HarvestSeasonItem>>(`/api/v1/harvest-seasons${toQueryString(params)}`, { method: 'GET', signal }, true);
+    },
+    createHarvestSeason(payload) {
+      return request<HarvestSeasonItem>('/api/v1/harvest-seasons', { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+    updateHarvestSeason(id, payload) {
+      return request<HarvestSeasonItem>(`/api/v1/harvest-seasons/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) }, true);
+    },
+    deleteHarvestSeason(id) {
+      return request<void>(`/api/v1/harvest-seasons/${encodeURIComponent(id)}`, { method: 'DELETE' }, true);
+    },
+    harvestSessions(params, signal) {
+      return request<PaginatedResponse<HarvestSessionItem>>(`/api/v1/harvest-sessions${toQueryString(params)}`, { method: 'GET', signal }, true);
+    },
+    createHarvestSession(payload) {
+      return request<HarvestSessionItem>('/api/v1/harvest-sessions', { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+    deleteHarvestSession(id) {
+      return request<void>(`/api/v1/harvest-sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }, true);
+    },
+    harvestRecords(params, signal) {
+      return request<PaginatedResponse<HarvestRecordItem>>(`/api/v1/harvest-records${toQueryString(params)}`, { method: 'GET', signal }, true);
+    },
+    createHarvestRecord(payload) {
+      return request<HarvestRecordItem>('/api/v1/harvest-records', { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+    harvestSummary(params, signal) {
+      return request<HarvestSummaryPayload>(`/api/v1/reports/harvest/summary${toQueryString(params)}`, { method: 'GET', signal }, true);
+    },
+    async exportHarvestCsv(params): Promise<string> {
+      const headers = new Headers();
+      const token = storage.get();
+      if (token) {
+        headers.set('Authorization', `Bearer ${token}`);
+      }
+      const res = await fetchImpl(`${baseUrl}/api/v1/reports/harvest/export${toQueryString(params)}`, { method: 'GET', headers });
+      if (!res.ok) {
+        if (res.status === 401) {
+          storage.clear();
+          notifyUnauthorized();
+        }
+        throw new ApiError(`Gagal mengekspor laporan (${res.status})`, res.status);
+      }
+      return res.text();
+    },
+
+    // Actors
+    owners(params, signal) {
+      return request<PaginatedResponse<OwnerItem>>(`/api/v1/owners${toQueryString(params)}`, { method: 'GET', signal }, true);
+    },
+    createOwner(payload) {
+      return request<OwnerItem>('/api/v1/owners', { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+    updateOwner(id, payload) {
+      return request<OwnerItem>(`/api/v1/owners/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) }, true);
+    },
+    deleteOwner(id) {
+      return request<void>(`/api/v1/owners/${encodeURIComponent(id)}`, { method: 'DELETE' }, true);
+    },
+    farmers(params, signal) {
+      return request<PaginatedResponse<FarmerItem>>(`/api/v1/farmers${toQueryString(params)}`, { method: 'GET', signal }, true);
+    },
+    createFarmer(payload) {
+      return request<FarmerItem>('/api/v1/farmers', { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+    updateFarmer(id, payload) {
+      return request<FarmerItem>(`/api/v1/farmers/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) }, true);
+    },
+    deleteFarmer(id) {
+      return request<void>(`/api/v1/farmers/${encodeURIComponent(id)}`, { method: 'DELETE' }, true);
+    },
+
+    // Admin, Sync Logs & Trash Bin
+    users(params, signal) {
+      return request<PaginatedResponse<UserListItem>>(`/api/v1/users${toQueryString(params)}`, { method: 'GET', signal }, true);
+    },
+    createUser(payload) {
+      return request<UserListItem>('/api/v1/users', { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+    updateUser(id, payload) {
+      return request<UserListItem>(`/api/v1/users/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) }, true);
+    },
+    deactivateUser(id) {
+      return request<void>(`/api/v1/users/${encodeURIComponent(id)}`, { method: 'DELETE' }, true);
+    },
+    organizations(params, signal) {
+      return request<PaginatedResponse<OrganizationItem>>(`/api/v1/organizations${toQueryString(params)}`, { method: 'GET', signal }, true);
+    },
+    createOrganization(payload) {
+      return request<OrganizationItem>('/api/v1/organizations', { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+    roles(signal) {
+      return request<RoleItem[]>('/api/v1/roles', { method: 'GET', signal }, true);
+    },
+    auditLogs(params, signal) {
+      return request<PaginatedResponse<AuditLogItem>>(`/api/v1/audit-logs${toQueryString(params)}`, { method: 'GET', signal }, true);
+    },
+    syncLogs(params, signal) {
+      return request<PaginatedResponse<SyncLogItem>>(`/api/v1/sync/logs${toQueryString(params)}`, { method: 'GET', signal }, true);
+    },
+    trashBin(entity, signal) {
+      const q = entity ? `?entity=${encodeURIComponent(entity)}` : '';
+      return request<TrashBinPayload>(`/api/v1/trash-bin${q}`, { method: 'GET', signal }, true);
+    },
+    restoreTrashItem(entity, id) {
+      return request<{ entity: string; id: string; name: string }>(
+        `/api/v1/trash-bin/${encodeURIComponent(entity)}/${encodeURIComponent(id)}/restore`,
+        { method: 'POST' },
+        true,
+      );
+    },
+    forceDeleteTrashItem(entity, id) {
+      return request<void>(
+        `/api/v1/trash-bin/${encodeURIComponent(entity)}/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+        true,
+      );
+    },
+    pruneTrashBin() {
+      return request<{ summary: string }>('/api/v1/trash-bin/prune', { method: 'POST' }, true);
+    },
+
+    // Weather & IoT
+    weatherList(params, signal) {
+      return request<PaginatedResponse<WeatherRecordItem>>(`/api/v1/weather${toQueryString(params)}`, { method: 'GET', signal }, true);
+    },
+    weatherLatest(gardenId, signal) {
+      const q = gardenId ? `?garden_id=${encodeURIComponent(gardenId)}` : '';
+      return request<WeatherRecordItem | null>(`/api/v1/weather/latest${q}`, { method: 'GET', signal }, true);
+    },
+    weatherFetch(payload) {
+      return request<WeatherRecordItem | null>('/api/v1/weather/fetch', { method: 'POST', body: JSON.stringify(payload) }, true);
+    },
+    iotDevices(params, signal) {
+      return request<PaginatedResponse<IotDeviceItem>>(`/api/v1/iot-devices${toQueryString(params)}`, { method: 'GET', signal }, true);
     },
   };
 }

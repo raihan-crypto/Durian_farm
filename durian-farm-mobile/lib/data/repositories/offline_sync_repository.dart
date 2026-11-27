@@ -40,17 +40,46 @@ class OfflineSyncRepository {
       baseUrl: baseUrl,
       token: session.token,
     );
-    final data = response['data'] as Map<String, Object?>;
-    await persistBootstrapSnapshot(data);
+    final rawData = response['data'];
+    if (rawData is! Map<String, Object?> ||
+        rawData['gardens'] is! List ||
+        rawData['trees'] is! List) {
+      throw const ApiException(
+        'Format data sinkronisasi awal dari server tidak lengkap atau tidak valid.',
+      );
+    }
 
-    final serverTime = data['server_time'] as String?;
-    if (serverTime != null) {
+    await persistBootstrapSnapshot(rawData);
+    await _storage.saveCacheOwnerUserId(session.userId);
+
+    final serverTime = rawData['server_time'] as String?;
+    if (serverTime != null && serverTime.isNotEmpty) {
       await _storage.saveLastSyncAt(serverTime);
     }
   }
 
   /// Persists a bootstrap payload into local SQLite inside a single atomic transaction.
   Future<void> persistBootstrapSnapshot(Map<String, Object?> data) async {
+    const collections = [
+      'villages',
+      'blocks',
+      'gardens',
+      'durian_varieties',
+      'product_categories',
+      'agricultural_products',
+      'trees',
+      'harvest_seasons',
+      'harvest_sessions',
+    ];
+    for (final key in collections) {
+      final val = data[key];
+      if (val != null && val is! List) {
+        throw FormatException(
+          'Koleksi bootstrap "$key" tidak valid (bukan JSON Array).',
+        );
+      }
+    }
+
     final db = await _db.database;
 
     await db.transaction((txn) async {
@@ -67,7 +96,7 @@ class OfflineSyncRepository {
             'id': r['id'],
             'village_id': r['village_id'],
             'name': r['name'],
-            'area_hectares': (r['area_hectares'] as num?)?.toDouble(),
+            'area_hectares': _toDouble(r['area_hectares']),
             'description': r['description'],
             'updated_at': r['updated_at'],
           });
@@ -76,10 +105,10 @@ class OfflineSyncRepository {
             'id': r['id'],
             'block_id': r['block_id'],
             'name': r['name'],
-            'area_hectares': (r['area_hectares'] as num?)?.toDouble(),
+            'area_hectares': _toDouble(r['area_hectares']),
             'address': r['address'],
-            'latitude': (r['latitude'] as num?)?.toDouble(),
-            'longitude': (r['longitude'] as num?)?.toDouble(),
+            'latitude': _toDouble(r['latitude']),
+            'longitude': _toDouble(r['longitude']),
             'description': r['description'],
             'updated_at': r['updated_at'],
           });
@@ -125,7 +154,7 @@ class OfflineSyncRepository {
           'variety_id': r['variety_id'],
           'tree_code': r['tree_code'],
           'tree_name': r['tree_name'],
-          'planted_at': r['planted_at'],
+          'planted_at': _normalizeDateOnly(r['planted_at']),
           'status': r['status'] ?? 'active',
           'qr_token': qrToken,
           'notes': r['notes'],
@@ -137,8 +166,8 @@ class OfflineSyncRepository {
             'id': r['id'],
             'garden_id': r['garden_id'],
             'name': r['name'],
-            'start_date': r['start_date'],
-            'end_date': r['end_date'],
+            'start_date': _normalizeDateOnly(r['start_date']),
+            'end_date': _normalizeDateOnly(r['end_date']),
             'status': r['status'],
             'updated_at': r['updated_at'],
           });
@@ -147,7 +176,7 @@ class OfflineSyncRepository {
             'id': r['id'],
             'season_id': r['season_id'],
             'garden_id': r['garden_id'],
-            'harvest_date': r['harvest_date'],
+            'harvest_date': _normalizeDateOnly(r['harvest_date']) ?? r['harvest_date'],
             'session_name': r['session_name'],
             'updated_at': r['updated_at'],
           });
@@ -554,11 +583,25 @@ class OfflineSyncRepository {
     );
   }
 
+  Future<bool> _hasMismatchedCacheOwner() async {
+    final session = await _storage.getSession();
+    if (session == null) return false;
+    final cacheOwner = await _storage.getCacheOwnerUserId();
+    return cacheOwner != null &&
+        cacheOwner.isNotEmpty &&
+        cacheOwner != session.userId;
+  }
+
   Future<List<LocalGarden>> getGardens() async {
     final db = await _db.database;
+    if (await _hasMismatchedCacheOwner()) {
+      return const [];
+    }
     final rows = await db.rawQuery('''
       SELECT g.id, g.block_id, g.name, g.area_hectares,
-             b.name AS block_name, v.name AS village_name
+             g.address, g.latitude, g.longitude, g.description, g.updated_at,
+             b.name AS block_name, v.name AS village_name,
+             (SELECT COUNT(*) FROM trees t WHERE t.garden_id = g.id) AS tree_count
       FROM gardens g
       LEFT JOIN blocks b ON g.block_id = b.id
       LEFT JOIN villages v ON b.village_id = v.id
@@ -569,6 +612,9 @@ class OfflineSyncRepository {
 
   Future<List<LocalTree>> getTrees({String? search, String? gardenId}) async {
     final db = await _db.database;
+    if (await _hasMismatchedCacheOwner()) {
+      return const [];
+    }
     final whereParts = <String>[];
     final args = <Object?>[];
 
@@ -597,6 +643,9 @@ class OfflineSyncRepository {
   /// Looks up a tree offline by scanned QR URL, token, or tree_code (SRS 11.6).
   Future<LocalTree?> findTreeByQrOrCode(String rawValue) async {
     final db = await _db.database;
+    if (await _hasMismatchedCacheOwner()) {
+      return null;
+    }
     final cleaned = rawValue.trim();
     final uri = Uri.tryParse(cleaned);
     final extractedToken = (uri != null && uri.pathSegments.isNotEmpty)
@@ -629,6 +678,9 @@ class OfflineSyncRepository {
 
   Future<List<LocalHarvestSession>> getHarvestSessionsForGarden(String gardenId) async {
     final db = await _db.database;
+    if (await _hasMismatchedCacheOwner()) {
+      return const [];
+    }
     final rows = await db.query(
       'harvest_sessions',
       where: 'garden_id = ?',
@@ -814,6 +866,7 @@ class OfflineSyncRepository {
     }
 
     if (!hasMore && pinnedSnapshotTime != null) {
+      await _storage.saveCacheOwnerUserId(session.userId);
       await _storage.saveLastSyncAt(pinnedSnapshotTime);
     }
 
@@ -876,7 +929,7 @@ class OfflineSyncRepository {
             'id': r['id'],
             'village_id': r['village_id'],
             'name': r['name'],
-            'area_hectares': (r['area_hectares'] as num?)?.toDouble(),
+            'area_hectares': _toDouble(r['area_hectares']),
             'description': r['description'],
             'updated_at': r['updated_at'],
           });
@@ -885,10 +938,10 @@ class OfflineSyncRepository {
             'id': r['id'],
             'block_id': r['block_id'],
             'name': r['name'],
-            'area_hectares': (r['area_hectares'] as num?)?.toDouble(),
+            'area_hectares': _toDouble(r['area_hectares']),
             'address': r['address'],
-            'latitude': (r['latitude'] as num?)?.toDouble(),
-            'longitude': (r['longitude'] as num?)?.toDouble(),
+            'latitude': _toDouble(r['latitude']),
+            'longitude': _toDouble(r['longitude']),
             'description': r['description'],
             'updated_at': r['updated_at'],
           });
@@ -924,8 +977,8 @@ class OfflineSyncRepository {
             'id': r['id'],
             'garden_id': r['garden_id'],
             'name': r['name'],
-            'start_date': r['start_date'],
-            'end_date': r['end_date'],
+            'start_date': _normalizeDateOnly(r['start_date']),
+            'end_date': _normalizeDateOnly(r['end_date']),
             'status': r['status'],
             'updated_at': r['updated_at'],
           });
@@ -934,7 +987,7 @@ class OfflineSyncRepository {
             'id': r['id'],
             'season_id': r['season_id'],
             'garden_id': r['garden_id'],
-            'harvest_date': r['harvest_date'],
+            'harvest_date': _normalizeDateOnly(r['harvest_date']) ?? r['harvest_date'],
             'session_name': r['session_name'],
             'updated_at': r['updated_at'],
           });
@@ -969,7 +1022,14 @@ class OfflineSyncRepository {
   }
 
   Future<int> _upsertTrees(Transaction txn, Object? rawList) async {
-    final rows = (rawList as List<Object?>? ?? []).cast<Map<String, Object?>>();
+    if (rawList != null && rawList is! List) {
+      throw const FormatException(
+        'Koleksi delta "trees" tidak valid (bukan JSON Array).',
+      );
+    }
+    final rows = rawList is List
+        ? rawList.whereType<Map<String, Object?>>().toList()
+        : const <Map<String, Object?>>[];
     for (final r in rows) {
       final id = r['id'] as String?;
       if (id == null) continue;
@@ -1029,7 +1089,7 @@ class OfflineSyncRepository {
           'variety_id': r['variety_id'],
           'tree_code': r['tree_code'],
           'tree_name': r['tree_name'],
-          'planted_at': r['planted_at'],
+          'planted_at': _normalizeDateOnly(r['planted_at']),
           'status': r['status'] ?? 'active',
           'qr_token': targetQrToken,
           'notes': r['notes'],
@@ -1041,13 +1101,37 @@ class OfflineSyncRepository {
     return rows.length;
   }
 
+  String? _normalizeDateOnly(Object? value) {
+    if (value is! String) return null;
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.length >= 10 && trimmed.contains('T')) {
+      return trimmed.substring(0, 10);
+    }
+    return trimmed;
+  }
+
+  double? _toDouble(Object? value) {
+    if (value == null) return null;
+    if (value is num) return value.toDouble();
+    if (value is String) return double.tryParse(value.trim());
+    return null;
+  }
+
   Future<int> _upsertRows(
     Transaction txn,
     String table,
     Object? rawList,
     Map<String, Object?> Function(Map<String, Object?> row) mapper,
   ) async {
-    final rows = (rawList as List<Object?>? ?? []).cast<Map<String, Object?>>();
+    if (rawList != null && rawList is! List) {
+      throw FormatException(
+        'Koleksi delta "$table" tidak valid (bukan JSON Array).',
+      );
+    }
+    final rows = rawList is List
+        ? rawList.whereType<Map<String, Object?>>().toList()
+        : const <Map<String, Object?>>[];
     for (final row in rows) {
       await txn.insert(
         table,
@@ -1064,8 +1148,15 @@ class OfflineSyncRepository {
     Object? rawList,
     Map<String, Object?> Function(Map<String, Object?> row) mapper,
   ) async {
+    if (rawList != null && rawList is! List) {
+      throw FormatException(
+        'Koleksi bootstrap "$table" tidak valid (bukan JSON Array).',
+      );
+    }
     await txn.delete(table);
-    final rows = (rawList as List<Object?>? ?? []).cast<Map<String, Object?>>();
+    final rows = rawList is List
+        ? rawList.whereType<Map<String, Object?>>().toList()
+        : const <Map<String, Object?>>[];
     for (final row in rows) {
       await txn.insert(
         table,

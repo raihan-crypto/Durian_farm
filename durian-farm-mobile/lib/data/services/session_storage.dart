@@ -145,6 +145,7 @@ class SessionStorage {
   static const _keyLegacySession = 'durian_auth_session';
   static const _keyBaseUrl = 'durian_api_base_url';
   static const _keyLastSync = 'durian_last_sync_at';
+  static const _keyCacheOwnerUserId = 'durian_cache_owner_user_id';
 
   /// Default Android emulator loopback to local Laravel server.
   static const defaultBaseUrl = 'http://10.0.2.2:8000';
@@ -273,5 +274,25 @@ class SessionStorage {
   Future<void> saveLastSyncAt(String isoTimestamp) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyLastSync, isoTimestamp);
+  }
+
+  Future<void> clearLastSyncAt() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_keyLastSync);
+  }
+
+  Future<String?> getCacheOwnerUserId() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_keyCacheOwnerUserId);
+  }
+
+  Future<void> saveCacheOwnerUserId(String userId) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyCacheOwnerUserId, userId);
+  }
+
+  Future<void> clearCacheOwnerUserId() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_keyCacheOwnerUserId);
   }
 }

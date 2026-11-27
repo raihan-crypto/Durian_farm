@@ -1,0 +1,882 @@
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { apiClient, ApiError } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
+import { AdminLayout } from '../components/AdminLayout';
+import { QrCodeModal } from '../components/QrCodeModal';
+import { ROUTES } from '../router';
+import type {
+  DurianVarietyItem,
+  GardenItem,
+  TreeHistoryPayload,
+  TreeItem,
+  TreeMeasurementItem,
+  TreeQrCodeItem,
+} from '../types/api';
+import { formatDateId, formatDecimalId } from '../utils/format';
+
+interface TreeDetailPageProps {
+  treeId: string;
+  onNavigate: (path: string) => void;
+}
+
+const STATUS_OPTIONS = [
+  { value: 'active', label: 'Aktif' },
+  { value: 'monitoring', label: 'Dalam pemantauan' },
+  { value: 'sick', label: 'Sakit' },
+  { value: 'inactive', label: 'Nonaktif' },
+  { value: 'unproductive', label: 'Tidak produktif' },
+  { value: 'dead', label: 'Mati' },
+  { value: 'removed', label: 'Dihapus' },
+];
+
+const TIMELINE_LABELS: Record<string, string> = {
+  measurement: 'Pengukuran',
+  fertilization: 'Pemupukan',
+  spraying: 'Penyemprotan',
+  flowering: 'Pembungaan',
+  fruit_development: 'Perkembangan Buah',
+  harvest: 'Panen',
+};
+
+export function TreeDetailPage({ treeId, onNavigate }: TreeDetailPageProps) {
+  const { roles, permissions } = useAuth();
+  const canManage = roles.includes('super_admin') || permissions.includes('trees.manage');
+  const canMeasure =
+    roles.includes('super_admin') ||
+    permissions.includes('trees.measure') ||
+    permissions.includes('trees.manage');
+
+  const [tree, setTree] = useState<TreeItem | null>(null);
+  const [measurements, setMeasurements] = useState<TreeMeasurementItem[]>([]);
+  const [historyData, setHistoryData] = useState<TreeHistoryPayload | null>(null);
+  const [qrCode, setQrCode] = useState<TreeQrCodeItem | null>(null);
+  const [detailTab, setDetailTab] = useState<'measurements' | 'timeline' | 'photos'>('measurements');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  // QR studio modal
+  const [showQrModal, setShowQrModal] = useState(false);
+
+  // Append-only measurement form
+  const [showMeasure, setShowMeasure] = useState(false);
+  const [measuredAt, setMeasuredAt] = useState(() => new Date().toISOString().slice(0, 10));
+  const [heightM, setHeightM] = useState('');
+  const [diameterCm, setDiameterCm] = useState('');
+  const [canopyM, setCanopyM] = useState('');
+  const [notes, setNotes] = useState('');
+  const [savingMeasure, setSavingMeasure] = useState(false);
+  const [measureError, setMeasureError] = useState<string | null>(null);
+
+  // Edit tree modal (with NIK change warning per PRODUCT_DESIGN_SPEC §6)
+  const [showEdit, setShowEdit] = useState(false);
+  const [gardens, setGardens] = useState<GardenItem[]>([]);
+  const [varieties, setVarieties] = useState<DurianVarietyItem[]>([]);
+  const [editGardenId, setEditGardenId] = useState('');
+  const [editVarietyId, setEditVarietyId] = useState('');
+  const [editTreeName, setEditTreeName] = useState('');
+  const [editPlantedAt, setEditPlantedAt] = useState('');
+  const [editStatus, setEditStatus] = useState('active');
+  const [editNotes, setEditNotes] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+
+  // Delete tree modal (dependency guard guidance)
+  const [showDelete, setShowDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  // Photo upload state
+  const [selectedPhoto, setSelectedPhoto] = useState<File | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const [photoCaption, setPhotoCaption] = useState('');
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+
+  const loadAll = useCallback(
+    async (signal?: AbortSignal) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const [detail, measRes, qrRes, histRes] = await Promise.all([
+          apiClient.treeDetail(treeId, signal),
+          apiClient.treeMeasurements(treeId, signal).catch(() => null),
+          apiClient.treeQrCode(treeId, signal).catch(() => null),
+          apiClient.treeHistory(treeId, signal).catch(() => null),
+        ]);
+        if (!signal?.aborted) {
+          setTree(detail);
+          setMeasurements(measRes?.items ?? []);
+          setQrCode(qrRes ?? detail.qr_code ?? null);
+          setHistoryData(histRes);
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (!signal?.aborted) {
+          setError(err instanceof ApiError ? err.message : 'Gagal memuat detail pohon.');
+        }
+      } finally {
+        if (!signal?.aborted) setLoading(false);
+      }
+    },
+    [treeId],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadAll(controller.signal);
+    return () => controller.abort();
+  }, [loadAll]);
+
+  useEffect(() => {
+    if (!showEdit || (gardens.length > 0 && varieties.length > 0)) return;
+    const controller = new AbortController();
+    Promise.all([
+      apiClient.gardens({ per_page: 100 }, controller.signal).catch(() => null),
+      apiClient.varieties({ per_page: 100 }, controller.signal).catch(() => null),
+    ]).then(([gRes, vRes]) => {
+      if (!controller.signal.aborted) {
+        setGardens(gRes?.items ?? []);
+        setVarieties(vRes?.items ?? []);
+      }
+    });
+    return () => controller.abort();
+  }, [showEdit, gardens.length, varieties.length]);
+
+  useEffect(() => {
+    return () => {
+      if (photoPreview) URL.revokeObjectURL(photoPreview);
+    };
+  }, [photoPreview]);
+
+  function openEditModal() {
+    if (!tree) return;
+    setEditGardenId(tree.garden_id);
+    setEditVarietyId(tree.variety_id ?? '');
+    setEditTreeName(tree.tree_name ?? '');
+    setEditPlantedAt(tree.planted_at ?? '');
+    setEditStatus(tree.status);
+    setEditNotes(tree.notes ?? '');
+    setEditError(null);
+    setShowEdit(true);
+  }
+
+  async function handleSaveEdit(e: FormEvent) {
+    e.preventDefault();
+    if (!tree) return;
+    setSavingEdit(true);
+    setEditError(null);
+    try {
+      const updated = await apiClient.updateTree(tree.id, {
+        garden_id: editGardenId,
+        variety_id: editVarietyId || null,
+        tree_name: editTreeName.trim() || undefined,
+        planted_at: editPlantedAt || null,
+        status: editStatus,
+        notes: editNotes.trim() || undefined,
+      });
+      setTree(updated);
+      setShowEdit(false);
+      setFeedback('Data pohon berhasil diperbarui.');
+      void loadAll();
+    } catch (err) {
+      setEditError(err instanceof ApiError ? err.message : 'Gagal memperbarui pohon.');
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleDeleteTree() {
+    if (!tree) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await apiClient.deleteTree(tree.id);
+      onNavigate(ROUTES.trees);
+    } catch (err) {
+      setShowDelete(false);
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : 'Pohon yang memiliki histori tidak dapat dihapus. Ubah status pohon sebagai gantinya.',
+      );
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  async function handleSaveMeasurement(e: FormEvent) {
+    e.preventDefault();
+    if (!heightM.trim() && !diameterCm.trim() && !canopyM.trim()) {
+      setMeasureError('Isi minimal satu ukuran (tinggi, diameter, atau lebar tajuk).');
+      return;
+    }
+    setSavingMeasure(true);
+    setMeasureError(null);
+    try {
+      await apiClient.createTreeMeasurement({
+        tree_id: treeId,
+        measured_at: measuredAt,
+        height_m: heightM.trim() ? Number(heightM) : null,
+        diameter_cm: diameterCm.trim() ? Number(diameterCm) : null,
+        canopy_width_m: canopyM.trim() ? Number(canopyM) : null,
+        notes: notes.trim() || undefined,
+      });
+      setShowMeasure(false);
+      setHeightM('');
+      setDiameterCm('');
+      setCanopyM('');
+      setNotes('');
+      setFeedback('Pengukuran baru tersimpan sebagai histori tanpa menimpa data lama.');
+      void loadAll();
+    } catch (err) {
+      setMeasureError(err instanceof ApiError ? err.message : 'Gagal menyimpan pengukuran.');
+    } finally {
+      setSavingMeasure(false);
+    }
+  }
+
+  function handlePhotoFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0] ?? null;
+    setPhotoError(null);
+    if (!file) {
+      setSelectedPhoto(null);
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setPhotoError('Ukuran foto maksimal 5 MB (JPEG, PNG, atau WebP).');
+      return;
+    }
+    setSelectedPhoto(file);
+    const preview = URL.createObjectURL(file);
+    setPhotoPreview((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return preview;
+    });
+  }
+
+  async function handleUploadPhoto(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedPhoto) {
+      setPhotoError('Pilih file foto terlebih dahulu.');
+      return;
+    }
+    setUploadingPhoto(true);
+    setPhotoError(null);
+    try {
+      await apiClient.uploadTreePhoto(treeId, selectedPhoto, photoCaption);
+      setSelectedPhoto(null);
+      setPhotoCaption('');
+      setPhotoPreview((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
+      setFeedback('Foto dokumentasi pohon berhasil diunggah.');
+      void loadAll();
+    } catch (err) {
+      setPhotoError(
+        err instanceof ApiError
+          ? err.message
+          : 'Gagal mengunggah foto. File pilihan Anda tetap dipertahankan untuk dicoba lagi.',
+      );
+    } finally {
+      setUploadingPhoto(false);
+    }
+  }
+
+  async function handleDeletePhoto(photoId: string) {
+    try {
+      await apiClient.deleteTreePhoto(treeId, photoId);
+      setFeedback('Foto pohon berhasil dihapus.');
+      void loadAll();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Gagal menghapus foto pohon.');
+    }
+  }
+
+  const timelineItems = historyData?.timeline ?? [];
+  const willAffectNik =
+    tree !== null &&
+    (editGardenId !== tree.garden_id || (editVarietyId || null) !== (tree.variety_id || null));
+
+  return (
+    <AdminLayout
+      activePage="trees"
+      breadcrumbTitle={tree ? `Pohon / ${tree.tree_name || tree.tree_code}` : 'Detail Pohon'}
+      onNavigate={onNavigate}
+      topbarActions={
+        <div className="row-actions">
+          <button type="button" className="btn btn-secondary" onClick={() => onNavigate(ROUTES.trees)}>
+            ← Daftar Pohon
+          </button>
+          {tree && (
+            <button type="button" className="btn btn-outline" onClick={() => setShowQrModal(true)}>
+              Lihat &amp; Unduh QR
+            </button>
+          )}
+        </div>
+      }
+    >
+      {feedback && (
+        <div className="alert-box alert-box--info" role="status">
+          <span className="alert-icon" aria-hidden="true">✓</span>
+          <span>{feedback}</span>
+        </div>
+      )}
+      {error && (
+        <div className="alert-box alert-box--error" role="alert">
+          <span className="alert-icon" aria-hidden="true">!</span>
+          <span>{error}</span>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="card">
+          <p className="text-body text-secondary">Memuat informasi pohon…</p>
+        </div>
+      ) : tree ? (
+        <>
+          <section className="card">
+            <div className="page-header-row">
+              <div>
+                <span
+                  className={
+                    tree.status === 'active'
+                      ? 'status-badge status-badge--success'
+                      : tree.status === 'sick' || tree.status === 'dead'
+                        ? 'status-badge status-badge--error'
+                        : 'status-badge status-badge--warning'
+                  }
+                >
+                  <span>{tree.status_label || tree.status}</span>
+                </span>
+                <h1 className="page-title" style={{ marginTop: 8 }}>
+                  {tree.tree_name || tree.tree_code}
+                </h1>
+                <p className="text-sm text-secondary">
+                  NIK Sistem: <strong className="inline-code">{tree.tree_identity_number || tree.tree_code}</strong> • Kode pohon:{' '}
+                  {tree.tree_code}
+                </p>
+              </div>
+              <div className="row-actions">
+                {canMeasure && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      setMeasureError(null);
+                      setShowMeasure(true);
+                    }}
+                  >
+                    Tambah pengukuran
+                  </button>
+                )}
+                {canManage && (
+                  <>
+                    <button type="button" className="btn btn-secondary" onClick={openEditModal}>
+                      Ubah pohon
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger-outline"
+                      onClick={() => setShowDelete(true)}
+                    >
+                      Hapus
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="meta-grid" style={{ marginTop: 20 }}>
+              <div className="meta-tile">
+                <span className="meta-tile-label">Konteks Wilayah &amp; Kebun</span>
+                <span className="meta-tile-value">{tree.garden?.name ?? 'Belum tersedia'}</span>
+                <span className="meta-tile-sub">
+                  {tree.garden?.block?.village?.name ?? '-'} → {tree.garden?.block?.name ?? '-'}
+                </span>
+              </div>
+              <div className="meta-tile">
+                <span className="meta-tile-label">Varietas Durian</span>
+                <span className="meta-tile-value">{tree.variety?.name ?? 'Belum tercatat'}</span>
+              </div>
+              <div className="meta-tile">
+                <span className="meta-tile-label">Tanggal Tanam</span>
+                <span className="meta-tile-value">
+                  {tree.planted_at ? formatDateId(tree.planted_at) : 'Belum tercatat'}
+                </span>
+              </div>
+              <div className="meta-tile">
+                <span className="meta-tile-label">QR Code Publik</span>
+                <span className="meta-tile-value">
+                  {qrCode ? (qrCode.is_active ? 'Aktif' : 'Nonaktif') : 'Siap dibuat'}
+                </span>
+                <button
+                  type="button"
+                  className="kpi-link"
+                  onClick={() => setShowQrModal(true)}
+                >
+                  Buka pratinjau &amp; unduh QR →
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* Tabs: Pengukuran, Histori Gabungan, Foto Dokumentasi */}
+          <section className="card">
+            <div className="tab-strip" role="tablist" aria-label="Detail dan histori pohon" style={{ marginTop: 0 }}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={detailTab === 'measurements'}
+                className={detailTab === 'measurements' ? 'tab-btn is-active' : 'tab-btn'}
+                onClick={() => setDetailTab('measurements')}
+              >
+                Riwayat Pengukuran ({measurements.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={detailTab === 'timeline'}
+                className={detailTab === 'timeline' ? 'tab-btn is-active' : 'tab-btn'}
+                onClick={() => setDetailTab('timeline')}
+              >
+                Histori Aktivitas &amp; Panen ({timelineItems.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={detailTab === 'photos'}
+                className={detailTab === 'photos' ? 'tab-btn is-active' : 'tab-btn'}
+                onClick={() => setDetailTab('photos')}
+              >
+                Foto Pohon ({tree.photos?.length ?? 0})
+              </button>
+            </div>
+
+            {detailTab === 'measurements' ? (
+              <div style={{ marginTop: 16 }}>
+                <p className="panel-sub">
+                  Setiap pengukuran disimpan sebagai histori baru dan tidak pernah menimpa nilai sebelumnya.
+                </p>
+                {measurements.length === 0 ? (
+                  <div className="empty-state">
+                    <strong>Belum ada catatan pengukuran</strong>
+                    <p>Tekan Tambah pengukuran untuk mencatat tinggi, diameter, atau lebar tajuk.</p>
+                  </div>
+                ) : (
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Tanggal</th>
+                          <th>Tinggi (m)</th>
+                          <th>Diameter (cm)</th>
+                          <th>Tajuk (m)</th>
+                          <th>Pencatat</th>
+                          <th>Catatan</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {measurements.map((m) => (
+                          <tr key={m.id}>
+                            <td>{formatDateId(m.measured_at)}</td>
+                            <td>{m.height_m != null ? formatDecimalId(m.height_m) : 'Belum tercatat'}</td>
+                            <td>{m.diameter_cm != null ? formatDecimalId(m.diameter_cm) : 'Belum tercatat'}</td>
+                            <td>{m.canopy_width_m != null ? formatDecimalId(m.canopy_width_m) : 'Belum tercatat'}</td>
+                            <td>{m.recorder?.name ?? 'Belum tercatat'}</td>
+                            <td>{m.notes || '-'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            ) : detailTab === 'timeline' ? (
+              <div style={{ marginTop: 16 }}>
+                <p className="panel-sub">
+                  Urutan kronologis gabungan pengukuran, pemupukan, penyemprotan, pembungaan, perkembangan buah, dan panen.
+                </p>
+                {timelineItems.length === 0 ? (
+                  <div className="empty-state">
+                    <strong>Belum ada riwayat aktivitas tercatat</strong>
+                    <p>Seluruh catatan lapangan dan panen pohon ini akan muncul berurutan di sini.</p>
+                  </div>
+                ) : (
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Tanggal</th>
+                          <th>Jenis</th>
+                          <th>Ringkasan</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {timelineItems.map((ev) => (
+                          <tr key={`${ev.type}-${ev.id}`}>
+                            <td>{ev.occurred_at ? formatDateId(ev.occurred_at) : '-'}</td>
+                            <td>
+                              <span className="status-badge status-badge--info">
+                                <span>{TIMELINE_LABELS[ev.type] || ev.type}</span>
+                              </span>
+                            </td>
+                            <td>{ev.summary || '-'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div style={{ marginTop: 16, display: 'grid', gap: 16 }}>
+                {canMeasure && (
+                  <form onSubmit={handleUploadPhoto} className="card-raised" style={{ display: 'grid', gap: 12 }}>
+                    <strong>Unggah Foto Dokumentasi Pohon</strong>
+                    {photoError && (
+                      <div className="alert-box alert-box--error" role="alert">
+                        <span className="alert-icon" aria-hidden="true">!</span>
+                        <span>{photoError}</span>
+                      </div>
+                    )}
+                    <div className="form-grid-2">
+                      <div className="field">
+                        <label htmlFor="tp-file" className="field-label">
+                          Pilih Foto (JPEG/PNG/WebP, maks. 5 MB)
+                        </label>
+                        <input
+                          id="tp-file"
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          className="field-input"
+                          onChange={handlePhotoFileChange}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="tp-caption" className="field-label">
+                          Keterangan Foto (Opsional)
+                        </label>
+                        <input
+                          id="tp-caption"
+                          type="text"
+                          className="field-input"
+                          value={photoCaption}
+                          onChange={(e) => setPhotoCaption(e.target.value)}
+                          placeholder="Contoh: Kondisi tajuk pascapemupukan"
+                        />
+                      </div>
+                    </div>
+                    {photoPreview && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                        <img
+                          src={photoPreview}
+                          alt="Pratinjau foto pohon"
+                          style={{ width: 88, height: 88, objectFit: 'cover', borderRadius: 8 }}
+                        />
+                        <span className="text-sm text-secondary">Siap diunggah ke penyimpanan server</span>
+                      </div>
+                    )}
+                    <div className="row-actions">
+                      <button type="submit" className="btn btn-primary btn-compact" disabled={uploadingPhoto}>
+                        {uploadingPhoto ? 'Mengunggah…' : 'Unggah foto'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {!tree.photos || tree.photos.length === 0 ? (
+                  <div className="empty-state">
+                    <strong>Belum ada foto pohon</strong>
+                    <p>Foto dokumentasi pohon yang diunggah akan tampil di galeri ini.</p>
+                  </div>
+                ) : (
+                  <div className="photo-grid">
+                    {tree.photos.map((p) => (
+                      <figure key={p.id} className="photo-figure">
+                        {p.url && <img src={p.thumbnail_url || p.url} alt={p.caption || 'Foto pohon'} loading="lazy" />}
+                        <figcaption style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <span>{p.caption || 'Dokumentasi pohon'}</span>
+                          {canManage && (
+                            <button
+                              type="button"
+                              className="text-link-btn"
+                              onClick={() => void handleDeletePhoto(p.id)}
+                            >
+                              Hapus
+                            </button>
+                          )}
+                        </figcaption>
+                      </figure>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          <QrCodeModal
+            open={showQrModal}
+            tree={tree}
+            initialQrCode={qrCode}
+            canManage={canManage}
+            onClose={() => setShowQrModal(false)}
+            onNavigate={onNavigate}
+            onUpdated={(updated) => setQrCode(updated)}
+          />
+        </>
+      ) : null}
+
+      {showMeasure && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="meas-title">
+          <div className="modal-card modal-card--wide">
+            <h2 id="meas-title">Tambah Pengukuran Pohon</h2>
+            <p className="text-sm text-secondary">
+              Konteks: <strong>{tree?.tree_name || tree?.tree_code}</strong> ({tree?.garden?.name ?? 'Kebun'})
+            </p>
+            {measureError && (
+              <div className="alert-box alert-box--error" role="alert">
+                <span className="alert-icon" aria-hidden="true">!</span>
+                <span>{measureError}</span>
+              </div>
+            )}
+            <form onSubmit={handleSaveMeasurement} className="auth-form">
+              <div className="field">
+                <label htmlFor="m-date" className="field-label">Tanggal Pengukuran</label>
+                <input
+                  id="m-date"
+                  type="date"
+                  className="field-input"
+                  value={measuredAt}
+                  onChange={(e) => setMeasuredAt(e.target.value)}
+                />
+              </div>
+              <div className="form-grid-2">
+                <div className="field">
+                  <label htmlFor="m-height" className="field-label">Tinggi Pohon (m)</label>
+                  <input
+                    id="m-height"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    className="field-input"
+                    value={heightM}
+                    onChange={(e) => setHeightM(e.target.value)}
+                    placeholder="Contoh: 4.5"
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="m-diam" className="field-label">Diameter Batang (cm)</label>
+                  <input
+                    id="m-diam"
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    className="field-input"
+                    value={diameterCm}
+                    onChange={(e) => setDiameterCm(e.target.value)}
+                    placeholder="Contoh: 18.5"
+                  />
+                </div>
+              </div>
+              <div className="field">
+                <label htmlFor="m-canopy" className="field-label">Lebar Tajuk (m)</label>
+                <input
+                  id="m-canopy"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  className="field-input"
+                  value={canopyM}
+                  onChange={(e) => setCanopyM(e.target.value)}
+                  placeholder="Contoh: 3.2"
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="m-notes" className="field-label">Catatan (Opsional)</label>
+                <input
+                  id="m-notes"
+                  type="text"
+                  className="field-input"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                />
+              </div>
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={savingMeasure}
+                  onClick={() => setShowMeasure(false)}
+                >
+                  Batal
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={savingMeasure}>
+                  {savingMeasure ? 'Menyimpan…' : 'Simpan pengukuran'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showEdit && tree && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="edit-tree-title">
+          <div className="modal-card modal-card--wide">
+            <h2 id="edit-tree-title">Ubah Data Pohon</h2>
+            {editError && (
+              <div className="alert-box alert-box--error" role="alert">
+                <span className="alert-icon" aria-hidden="true">!</span>
+                <span>{editError}</span>
+              </div>
+            )}
+            {willAffectNik && (
+              <div className="alert-box alert-box--info" role="status">
+                <span className="alert-icon" aria-hidden="true">i</span>
+                <span>
+                  Perubahan kebun atau varietas akan memperbarui NIK sistem pohon ini secara otomatis dan tercatat di audit log.
+                </span>
+              </div>
+            )}
+            <form onSubmit={handleSaveEdit} className="auth-form">
+              <div className="field">
+                <label htmlFor="et-garden" className="field-label">Kebun</label>
+                <select
+                  id="et-garden"
+                  className="field-input"
+                  value={editGardenId}
+                  onChange={(e) => setEditGardenId(e.target.value)}
+                >
+                  {gardens.length === 0 && tree.garden && (
+                    <option value={tree.garden_id}>{tree.garden.name}</option>
+                  )}
+                  {gardens.map((g) => (
+                    <option key={g.id} value={g.id}>{g.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-grid-2">
+                <div className="field">
+                  <label htmlFor="et-variety" className="field-label">Varietas</label>
+                  <select
+                    id="et-variety"
+                    className="field-input"
+                    value={editVarietyId}
+                    onChange={(e) => setEditVarietyId(e.target.value)}
+                  >
+                    <option value="">-- Belum dipilih --</option>
+                    {varieties.map((v) => (
+                      <option key={v.id} value={v.id}>{v.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="et-status" className="field-label">Status Kondisi</label>
+                  <select
+                    id="et-status"
+                    className="field-input"
+                    value={editStatus}
+                    onChange={(e) => setEditStatus(e.target.value)}
+                  >
+                    {STATUS_OPTIONS.map((s) => (
+                      <option key={s.value} value={s.value}>{s.label}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="form-grid-2">
+                <div className="field">
+                  <label htmlFor="et-name" className="field-label">Nama / Label Pohon</label>
+                  <input
+                    id="et-name"
+                    type="text"
+                    className="field-input"
+                    value={editTreeName}
+                    onChange={(e) => setEditTreeName(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="et-planted" className="field-label">Tanggal Tanam</label>
+                  <input
+                    id="et-planted"
+                    type="date"
+                    className="field-input"
+                    value={editPlantedAt}
+                    onChange={(e) => setEditPlantedAt(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="field">
+                <label htmlFor="et-notes" className="field-label">Catatan (Opsional)</label>
+                <input
+                  id="et-notes"
+                  type="text"
+                  className="field-input"
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                />
+              </div>
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={savingEdit}
+                  onClick={() => setShowEdit(false)}
+                >
+                  Batal
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={savingEdit}>
+                  {savingEdit ? 'Menyimpan…' : 'Simpan perubahan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showDelete && tree && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="del-tree-title">
+          <div className="modal-card">
+            <h2 id="del-tree-title">Hapus Pohon?</h2>
+            <p className="text-body text-secondary">
+              {measurements.length > 0 || timelineItems.length > 0
+                ? 'Pohon ini sudah memiliki riwayat pengukuran, aktivitas, atau panen sehingga penghapusan akan ditolak server demi menjaga histori. Gunakan tombol "Ubah pohon" untuk mengubah status kondisi pohon (mis. Mati / Dihapus).'
+                : `Anda akan menghapus lunak pohon "${tree.tree_name || tree.tree_code}".`}
+            </p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={deleting}
+                onClick={() => setShowDelete(false)}
+              >
+                Batal
+              </button>
+              {measurements.length > 0 || timelineItems.length > 0 ? (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setShowDelete(false);
+                    openEditModal();
+                  }}
+                >
+                  Ubah Status Pohon
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  disabled={deleting}
+                  onClick={() => void handleDeleteTree()}
+                >
+                  {deleting ? 'Menghapus…' : 'Hapus Pohon'}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </AdminLayout>
+  );
+}

@@ -36,6 +36,23 @@ class AuthSession {
       );
 }
 
+double? _parseNullableDouble(Object? raw) {
+  if (raw == null) return null;
+  if (raw is num) return raw.toDouble();
+  if (raw is String) return double.tryParse(raw.trim());
+  return null;
+}
+
+int _parseNonNegativeInt(Object? raw) {
+  if (raw is int) return raw < 0 ? 0 : raw;
+  if (raw is num) return raw.toInt() < 0 ? 0 : raw.toInt();
+  if (raw is String) {
+    final parsed = int.tryParse(raw.trim());
+    if (parsed != null && parsed >= 0) return parsed;
+  }
+  return 0;
+}
+
 class LocalGarden {
   const LocalGarden({
     required this.id,
@@ -44,6 +61,12 @@ class LocalGarden {
     this.blockName,
     this.villageName,
     this.areaHectares,
+    this.address,
+    this.latitude,
+    this.longitude,
+    this.description,
+    this.updatedAt,
+    this.treeCount = 0,
   });
 
   final String id;
@@ -52,15 +75,29 @@ class LocalGarden {
   final String? blockName;
   final String? villageName;
   final double? areaHectares;
+  final String? address;
+  final double? latitude;
+  final double? longitude;
+  final String? description;
+  final String? updatedAt;
+  final int treeCount;
 
-  factory LocalGarden.fromMap(Map<String, Object?> map) => LocalGarden(
-        id: map['id'] as String,
-        blockId: map['block_id'] as String,
-        name: map['name'] as String,
-        blockName: map['block_name'] as String?,
-        villageName: map['village_name'] as String?,
-        areaHectares: (map['area_hectares'] as num?)?.toDouble(),
-      );
+  factory LocalGarden.fromMap(Map<String, Object?> map) {
+    return LocalGarden(
+      id: map['id'] as String,
+      blockId: map['block_id'] as String,
+      name: map['name'] as String,
+      blockName: map['block_name'] as String?,
+      villageName: map['village_name'] as String?,
+      areaHectares: _parseNullableDouble(map['area_hectares']),
+      address: map['address'] as String?,
+      latitude: _parseNullableDouble(map['latitude']),
+      longitude: _parseNullableDouble(map['longitude']),
+      description: map['description'] as String?,
+      updatedAt: map['updated_at'] as String?,
+      treeCount: _parseNonNegativeInt(map['tree_count']),
+    );
+  }
 }
 
 class LocalTree {
@@ -76,6 +113,7 @@ class LocalTree {
     this.plantedAt,
     this.qrToken,
     this.notes,
+    this.updatedAt,
   });
 
   final String id;
@@ -89,6 +127,7 @@ class LocalTree {
   final String? plantedAt;
   final String? qrToken;
   final String? notes;
+  final String? updatedAt;
 
   factory LocalTree.fromMap(Map<String, Object?> map) => LocalTree(
         id: map['id'] as String,
@@ -102,6 +141,7 @@ class LocalTree {
         plantedAt: map['planted_at'] as String?,
         qrToken: map['qr_token'] as String?,
         notes: map['notes'] as String?,
+        updatedAt: map['updated_at'] as String?,
       );
 }
 

@@ -14,12 +14,14 @@ class DashboardScreen extends StatefulWidget {
     required this.authRepository,
     required this.syncRepository,
     required this.onLogout,
+    this.initialSyncError,
   });
 
   final AuthSession session;
   final AuthRepository authRepository;
   final OfflineSyncRepository syncRepository;
   final VoidCallback onLogout;
+  final String? initialSyncError;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -28,12 +30,13 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   late final DashboardViewModel _viewModel;
   int _selectedIndex = 0;
+  String? _selectedGardenFilterId;
 
   @override
   void initState() {
     super.initState();
     _viewModel = DashboardViewModel(syncRepository: widget.syncRepository);
-    _viewModel.initialize();
+    _viewModel.initialize(initialError: widget.initialSyncError);
   }
 
   @override
@@ -127,8 +130,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final pages = [
           _buildHomeTab(context),
           TreeListScreen(
+            key: ValueKey('trees-${_selectedGardenFilterId ?? "all"}-${_viewModel.lastSyncAt ?? "none"}'),
             syncRepository: widget.syncRepository,
             onActivityRecorded: _viewModel.refreshLocalData,
+            initialGardenId: _selectedGardenFilterId,
           ),
           QrScannerScreen(
             syncRepository: widget.syncRepository,
@@ -172,7 +177,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
           body: pages[_selectedIndex],
           bottomNavigationBar: NavigationBar(
             selectedIndex: _selectedIndex,
-            onDestinationSelected: (idx) => setState(() => _selectedIndex = idx),
+            onDestinationSelected: (idx) => setState(() {
+              if (idx != 1) {
+                _selectedGardenFilterId = null;
+              }
+              _selectedIndex = idx;
+            }),
             destinations: [
               const NavigationDestination(
                 icon: Icon(Icons.dashboard_outlined),
@@ -237,18 +247,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       style: theme.textTheme.bodySmall,
                     ),
                   ],
-                  if (_viewModel.statusMessage != null) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      _viewModel.statusMessage!,
-                      style: TextStyle(
-                        color: _viewModel.sessionExpired
-                            ? theme.colorScheme.error
-                            : theme.colorScheme.primary,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
+                  const SizedBox(height: 10),
+                  _SyncStatusBanner(
+                    state: _viewModel.syncState,
+                    message: _viewModel.statusMessage,
+                    hasStaleLocalData: _viewModel.hasStaleLocalData,
+                  ),
                   if (_viewModel.sessionExpired) ...[
                     const SizedBox(height: 10),
                     OutlinedButton.icon(
@@ -278,7 +282,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     label: Text(
                       _viewModel.isSyncing
                           ? 'Menyinkronkan...'
-                          : 'Sinkronkan Sekarang',
+                          : (_viewModel.syncState ==
+                                      DashboardSyncState.failed ||
+                                  _viewModel.syncState ==
+                                      DashboardSyncState.localReadError
+                              ? 'Coba Lagi Sinkronisasi'
+                              : 'Sinkronkan Sekarang'),
                     ),
                   ),
                 ],
@@ -291,7 +300,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Expanded(
                 child: _StatCard(
                   label: 'Kebun Tugas',
-                  value: '${_viewModel.gardens.length}',
+                  value: _viewModel.isInitialLoading
+                      ? '...'
+                      : (_viewModel.hasLocalReadError &&
+                              _viewModel.gardens.isEmpty
+                          ? '—'
+                          : '${_viewModel.gardens.length}'),
                   icon: Icons.map_outlined,
                 ),
               ),
@@ -299,7 +313,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Expanded(
                 child: _StatCard(
                   label: 'Pohon Lokal',
-                  value: '${_viewModel.trees.length}',
+                  value: _viewModel.isInitialLoading
+                      ? '...'
+                      : (_viewModel.hasLocalReadError &&
+                              _viewModel.trees.isEmpty
+                          ? '—'
+                          : '${_viewModel.trees.length}'),
                   icon: Icons.park_outlined,
                 ),
               ),
@@ -307,7 +326,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Expanded(
                 child: _StatCard(
                   label: 'Antrean Lokal',
-                  value: '${_viewModel.pendingCount}',
+                  value: _viewModel.isInitialLoading
+                      ? '...'
+                      : (_viewModel.hasLocalReadError &&
+                              _viewModel.queue.isEmpty
+                          ? '—'
+                          : '${_viewModel.pendingCount}'),
                   icon: Icons.cloud_upload_outlined,
                 ),
               ),
@@ -321,33 +345,252 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          if (_viewModel.gardens.isEmpty)
+          if (_viewModel.isInitialLoading)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(20),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'Memuat data kebun dan pohon dari penyimpanan lokal...',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else if (_viewModel.hasLocalReadError && _viewModel.gardens.isEmpty)
+            Card(
+              color: theme.colorScheme.errorContainer,
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.storage_outlined,
+                          color: theme.colorScheme.onErrorContainer,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Data lokal belum dapat dibaca',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.bold,
+                              color: theme.colorScheme.onErrorContainer,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _viewModel.statusMessage ??
+                          'Penyimpanan lokal belum tersedia. Coba muat ulang data.',
+                      style: TextStyle(
+                        color: theme.colorScheme.onErrorContainer,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed:
+                          _viewModel.isLoading ? null : _viewModel.refreshLocalData,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Coba lagi'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else if (_viewModel.permissionDenied && _viewModel.gardens.isEmpty)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  'Akun Anda (${widget.session.roles.isEmpty ? "tanpa role" : widget.session.roles.join(", ")}) belum memiliki izin sinkronisasi. Hubungi admin untuk memeriksa izin akun Anda.',
+                ),
+              ),
+            )
+          else if (_viewModel.gardens.isEmpty &&
+              _viewModel.syncState == DashboardSyncState.emptyScope)
             const Card(
               child: Padding(
                 padding: EdgeInsets.all(16),
                 child: Text(
-                  'Belum ada data kebun lokal. Tekan "Sinkronkan Sekarang" saat terhubung ke server.',
+                  'Belum ada kebun dalam cakupan akun Anda. Minta admin memeriksa penugasan kebun/blok atau relasi kepemilikan Anda.',
+                ),
+              ),
+            )
+          else if (_viewModel.gardens.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Text(
+                  'Belum disinkronkan. Tekan "Sinkronkan Sekarang" saat terhubung ke server untuk memuat kebun penugasan.',
                 ),
               ),
             )
           else
             ..._viewModel.gardens.map(
-              (garden) => Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                child: ListTile(
-                  leading: const Icon(Icons.forest_outlined),
-                  title: Text(garden.name),
-                  subtitle: Text(
-                    [garden.blockName, garden.villageName]
-                        .where((e) => e != null && e.isNotEmpty)
-                        .join(' • '),
+              (garden) {
+                final metaParts = <String>[
+                  if (garden.blockName != null && garden.blockName!.isNotEmpty)
+                    garden.blockName!,
+                  if (garden.villageName != null &&
+                      garden.villageName!.isNotEmpty)
+                    garden.villageName!,
+                  '${garden.treeCount} pohon',
+                ];
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    leading: const Icon(Icons.forest_outlined),
+                    title: Text(garden.name),
+                    subtitle: Text(metaParts.join(' • ')),
+                    trailing: garden.areaHectares != null
+                        ? Text('${garden.areaHectares!.toStringAsFixed(2)} Ha')
+                        : const Icon(Icons.chevron_right),
+                    onTap: () => setState(() {
+                      _selectedGardenFilterId = garden.id;
+                      _selectedIndex = 1;
+                    }),
                   ),
-                  trailing: garden.areaHectares != null
-                      ? Text('${garden.areaHectares!.toStringAsFixed(2)} Ha')
-                      : null,
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SyncStatusBanner extends StatelessWidget {
+  const _SyncStatusBanner({
+    required this.state,
+    required this.message,
+    required this.hasStaleLocalData,
+  });
+
+  final DashboardSyncState state;
+  final String? message;
+  final bool hasStaleLocalData;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final (IconData icon, String label, Color fg, Color bg) = switch (state) {
+      DashboardSyncState.synced => (
+          Icons.check_circle_outline,
+          'Tersinkron',
+          Colors.green.shade900,
+          Colors.green.shade50,
+        ),
+      DashboardSyncState.syncing => (
+          Icons.sync,
+          'Menyinkronkan',
+          Colors.blue.shade900,
+          Colors.blue.shade50,
+        ),
+      DashboardSyncState.notSynced => (
+          Icons.cloud_off_outlined,
+          'Belum disinkronkan',
+          Colors.grey.shade800,
+          Colors.grey.shade100,
+        ),
+      DashboardSyncState.emptyScope => (
+          Icons.info_outline,
+          'Belum ada kebun dalam cakupan akun',
+          Colors.amber.shade900,
+          Colors.amber.shade50,
+        ),
+      DashboardSyncState.conflict => (
+          Icons.warning_amber_rounded,
+          'Konflik',
+          Colors.orange.shade900,
+          Colors.orange.shade50,
+        ),
+      DashboardSyncState.permissionDenied => (
+          Icons.lock_outline,
+          'Izin ditolak',
+          theme.colorScheme.error,
+          theme.colorScheme.errorContainer,
+        ),
+      DashboardSyncState.localReadError => (
+          Icons.storage_outlined,
+          'Data lokal tidak dapat dibaca',
+          theme.colorScheme.error,
+          theme.colorScheme.errorContainer,
+        ),
+      DashboardSyncState.sessionExpired => (
+          Icons.key_off_outlined,
+          'Sesi berakhir',
+          theme.colorScheme.error,
+          theme.colorScheme.errorContainer,
+        ),
+      DashboardSyncState.failed => (
+          Icons.error_outline,
+          'Gagal',
+          theme.colorScheme.error,
+          theme.colorScheme.errorContainer,
+        ),
+    };
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: fg.withValues(alpha: 0.28)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 18, color: fg),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: fg,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
                 ),
               ),
+              if (hasStaleLocalData)
+                Text(
+                  'Data lama',
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+            ],
+          ),
+          if (message != null && message!.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              message!,
+              style: TextStyle(
+                color: fg,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
             ),
+          ],
         ],
       ),
     );

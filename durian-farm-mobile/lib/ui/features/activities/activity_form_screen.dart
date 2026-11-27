@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../../data/local/database_factory_initializer.dart';
 import '../../../data/models/models.dart';
 import '../../../data/repositories/offline_sync_repository.dart';
 
@@ -43,6 +44,7 @@ class _ActivityFormScreenState extends State<ActivityFormScreen> {
   List<LocalProduct> _products = const [];
   List<LocalHarvestSession> _sessions = const [];
   final List<String> _photoPaths = [];
+  String? _referenceReadError;
   bool _saving = false;
 
   @override
@@ -58,22 +60,38 @@ class _ActivityFormScreenState extends State<ActivityFormScreen> {
   }
 
   Future<void> _loadReferences() async {
-    if (widget.kind == FieldActivityKind.fertilization ||
-        widget.kind == FieldActivityKind.spraying) {
-      final products = await widget.syncRepository.getProducts();
-      if (mounted) {
-        setState(() {
-          _products = products;
-          if (products.isNotEmpty) _selectedProductId = products.first.id;
-        });
+    setState(() => _referenceReadError = null);
+    try {
+      if (widget.kind == FieldActivityKind.fertilization ||
+          widget.kind == FieldActivityKind.spraying) {
+        final products = await widget.syncRepository.getProducts();
+        if (mounted) {
+          setState(() {
+            _products = products;
+            if (products.isNotEmpty) _selectedProductId = products.first.id;
+          });
+        }
+      } else if (widget.kind == FieldActivityKind.harvest) {
+        final sessions = await widget.syncRepository
+            .getHarvestSessionsForGarden(widget.tree.gardenId);
+        if (mounted) {
+          setState(() {
+            _sessions = sessions;
+            if (sessions.isNotEmpty) _selectedSessionId = sessions.first.id;
+          });
+        }
       }
-    } else if (widget.kind == FieldActivityKind.harvest) {
-      final sessions = await widget.syncRepository
-          .getHarvestSessionsForGarden(widget.tree.gardenId);
+    } on LocalDatabaseException catch (e) {
+      debugPrint('ActivityFormScreen LocalDatabaseException: ${e.technicalDetail ?? e.userMessage}');
+      if (mounted) {
+        setState(() => _referenceReadError = e.userMessage);
+      }
+    } catch (e) {
+      debugPrint('ActivityFormScreen reference load error: $e');
       if (mounted) {
         setState(() {
-          _sessions = sessions;
-          if (sessions.isNotEmpty) _selectedSessionId = sessions.first.id;
+          _referenceReadError =
+              'Gagal membaca referensi produk/sesi panen dari penyimpanan lokal.';
         });
       }
     }
@@ -226,6 +244,32 @@ class _ActivityFormScreenState extends State<ActivityFormScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (_referenceReadError != null) ...[
+              Card(
+                color: Theme.of(context).colorScheme.errorContainer,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _referenceReadError!,
+                          style: TextStyle(
+                            color:
+                                Theme.of(context).colorScheme.onErrorContainer,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _loadReferences,
+                        child: const Text('Muat ulang'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             ..._buildSpecificFields(),
             const SizedBox(height: 14),
             TextFormField(

@@ -118,17 +118,20 @@ class SyncEngineService
         $varieties = Cache::remember('durian:master:varieties:active', 3600, fn () => DurianVariety::query()
             ->where('is_active', true)
             ->orderBy('name')
-            ->get(['id', 'code', 'name', 'origin', 'description', 'characteristics', 'is_active', 'updated_at']));
+            ->get(['id', 'code', 'name', 'origin', 'description', 'characteristics', 'is_active', 'updated_at'])
+            ->toArray());
 
         $categories = Cache::remember('durian:master:categories:active', 3600, fn () => ProductCategory::query()
             ->where('is_active', true)
             ->orderBy('name')
-            ->get(['id', 'name', 'description', 'is_active', 'updated_at']));
+            ->get(['id', 'name', 'description', 'is_active', 'updated_at'])
+            ->toArray());
 
         $products = Cache::remember('durian:master:products:active', 3600, fn () => AgriculturalProduct::query()
             ->where('is_active', true)
             ->orderBy('name')
-            ->get(['id', 'category_id', 'name', 'brand', 'active_ingredient', 'unit', 'description', 'is_active', 'updated_at']));
+            ->get(['id', 'category_id', 'name', 'brand', 'active_ingredient', 'unit', 'description', 'is_active', 'updated_at'])
+            ->toArray());
 
         $trees = Tree::query()
             ->with('qrCode:id,tree_id,public_token,qr_code,is_active')

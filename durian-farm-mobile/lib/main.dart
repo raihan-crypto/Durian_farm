@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'data/local/database_factory_initializer.dart';
 import 'data/local/local_database.dart';
 import 'data/models/models.dart';
 import 'data/repositories/auth_repository.dart';
@@ -11,11 +12,19 @@ import 'ui/features/dashboard/dashboard_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const DurianFarmApp());
+  String? initError;
+  try {
+    initializeDatabaseFactory();
+  } catch (e) {
+    initError = e.toString();
+  }
+  runApp(DurianFarmApp(databaseInitError: initError));
 }
 
 class DurianFarmApp extends StatefulWidget {
-  const DurianFarmApp({super.key});
+  const DurianFarmApp({super.key, this.databaseInitError});
+
+  final String? databaseInitError;
 
   @override
   State<DurianFarmApp> createState() => _DurianFarmAppState();
@@ -29,11 +38,13 @@ class _DurianFarmAppState extends State<DurianFarmApp> {
   late final OfflineSyncRepository _syncRepository;
 
   AuthSession? _session;
+  String? _initialSyncError;
   bool _restoring = true;
 
   @override
   void initState() {
     super.initState();
+    _initialSyncError = widget.databaseInitError;
     _localDatabase = LocalDatabase();
     _apiClient = ApiClient();
     _sessionStorage = SessionStorage();
@@ -51,17 +62,24 @@ class _DurianFarmAppState extends State<DurianFarmApp> {
   }
 
   Future<void> _restoreSession() async {
-    try {
-      await _syncRepository.recoverInterruptedOnStartup();
-    } catch (_) {
-      // Non-fatal: startup recovery will also run before the next sync cycle.
-    }
     final saved = await _authRepository.restoreSession();
     if (mounted) {
       setState(() {
         _session = saved;
         _restoring = false;
       });
+    }
+    if (saved != null) {
+      try {
+        await _syncRepository.recoverInterruptedOnStartup();
+      } catch (e) {
+        debugPrint('Startup lease recovery error: $e');
+        if (mounted && _initialSyncError == null) {
+          setState(() {
+            _initialSyncError = e.toString();
+          });
+        }
+      }
     }
   }
 
@@ -77,14 +95,23 @@ class _DurianFarmAppState extends State<DurianFarmApp> {
               ? LoginScreen(
                   authRepository: _authRepository,
                   syncRepository: _syncRepository,
-                  onLoginSuccess: (session) =>
-                      setState(() => _session = session),
+                  databaseInitError: widget.databaseInitError,
+                  onLoginSuccess: (session, {String? bootstrapError}) =>
+                      setState(() {
+                    _session = session;
+                    _initialSyncError =
+                        bootstrapError ?? widget.databaseInitError;
+                  }),
                 )
               : DashboardScreen(
                   session: _session!,
                   authRepository: _authRepository,
                   syncRepository: _syncRepository,
-                  onLogout: () => setState(() => _session = null),
+                  initialSyncError: _initialSyncError,
+                  onLogout: () => setState(() {
+                    _session = null;
+                    _initialSyncError = widget.databaseInitError;
+                  }),
                 ),
     );
   }

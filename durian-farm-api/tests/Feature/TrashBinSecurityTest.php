@@ -15,6 +15,8 @@ use App\Models\User;
 use App\Models\Village;
 use Database\Seeders\RbacSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -214,5 +216,98 @@ class TrashBinSecurityTest extends TestCase
 
         $this->assertNotNull($audit);
         $this->assertSame($this->superAdmin->id, $audit->user_id);
+    }
+
+    public function test_api_reference_catalog_returns_hierarchical_banyumas_villages(): void
+    {
+        $response = $this->actingAs($this->regularAdmin, 'sanctum')
+            ->getJson('/api/v1/villages/reference-catalog');
+
+        $response->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.provinces.0.name', 'Jawa Tengah')
+            ->assertJsonPath('data.provinces.0.regencies.0.name', 'Kabupaten Banyumas');
+
+        $districts = $response->json('data.provinces.0.regencies.0.districts');
+        $this->assertCount(27, $districts);
+        $this->assertNotEmpty($districts[0]['villages'][0]['village_code'] ?? null);
+    }
+
+    public function test_api_trash_restore_rejects_trashed_parent_and_duplicate_conflict_with_422(): void
+    {
+        $village = Village::create([
+            'name' => 'Alasmalang',
+            'district' => 'Kemranjen',
+            'regency' => 'Kabupaten Banyumas',
+            'province' => 'Jawa Tengah',
+        ]);
+
+        $block = Block::create([
+            'village_id' => $village->id,
+            'name' => 'Blok Induk Terhapus',
+            'block_code' => '11.01.01',
+        ]);
+
+        // Soft-delete child then parent
+        $block->delete();
+        $village->delete();
+
+        // 1. Non-super_admin is forbidden from Trash Bin API
+        $this->actingAs($this->regularAdmin, 'sanctum')
+            ->getJson('/api/v1/trash-bin')
+            ->assertStatus(403);
+
+        // 2. Restoring block while parent village is still trashed returns 422
+        $this->actingAs($this->superAdmin, 'sanctum')
+            ->postJson("/api/v1/trash-bin/blocks/{$block->id}/restore")
+            ->assertStatus(422)
+            ->assertJsonPath('success', false);
+
+        $this->assertSoftDeleted('blocks', ['id' => $block->id]);
+
+        // 3. Simulate an existing active village with the same name & district -> restoring trashed village returns 422 duplicate conflict
+        $conflictId = (string) Str::uuid();
+        DB::table('villages')->insert([
+            'id' => $conflictId,
+            'name' => 'Alasmalang',
+            'village_code' => '99.99',
+            'district' => 'Kemranjen',
+            'regency' => 'Kabupaten Banyumas',
+            'province' => 'Jawa Tengah',
+            'created_at' => now(),
+            'updated_at' => now(),
+            'deleted_at' => null,
+        ]);
+
+        $this->actingAs($this->superAdmin, 'sanctum')
+            ->postJson("/api/v1/trash-bin/villages/{$village->id}/restore")
+            ->assertStatus(422)
+            ->assertJsonPath('success', false);
+
+        $this->assertSoftDeleted('villages', ['id' => $village->id]);
+
+        // 4. Remove duplicate active village -> restore parent village, then restore child block cleanly
+        DB::table('villages')->where('id', $conflictId)->delete();
+
+        $this->actingAs($this->superAdmin, 'sanctum')
+            ->postJson("/api/v1/trash-bin/villages/{$village->id}/restore")
+            ->assertOk()
+            ->assertJsonPath('message', 'Data berhasil dipulihkan.');
+
+        // Trash list exposes parent_label for the trashed block
+        $trashRes = $this->actingAs($this->superAdmin, 'sanctum')
+            ->getJson('/api/v1/trash-bin?entity=blocks')
+            ->assertOk();
+        $this->assertStringContainsString('Desa Alasmalang', (string) $trashRes->json('data.items.0.parent_label'));
+
+        $this->actingAs($this->superAdmin, 'sanctum')
+            ->postJson("/api/v1/trash-bin/blocks/{$block->id}/restore")
+            ->assertOk()
+            ->assertJsonPath('message', 'Data berhasil dipulihkan.');
+
+        $this->assertDatabaseHas('blocks', [
+            'id' => $block->id,
+            'deleted_at' => null,
+        ]);
     }
 }

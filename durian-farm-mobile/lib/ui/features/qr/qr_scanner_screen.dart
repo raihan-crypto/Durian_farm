@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import '../../../data/local/database_factory_initializer.dart';
 import '../../../data/repositories/offline_sync_repository.dart';
 import '../trees/tree_detail_screen.dart';
 
@@ -55,6 +56,24 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
           ),
         ),
       );
+    } on LocalDatabaseException catch (e) {
+      debugPrint('QrScannerScreen LocalDatabaseException: ${e.technicalDetail ?? e.userMessage}');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal membaca data lokal: ${e.userMessage}')),
+        );
+      }
+    } catch (e) {
+      debugPrint('QrScannerScreen lookup error: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Gagal membaca data pohon dari penyimpanan lokal perangkat.',
+            ),
+          ),
+        );
+      }
     } finally {
       _handlingScan = false;
     }

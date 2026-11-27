@@ -6,8 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\V1\VillageRequest;
 use App\Http\Resources\Api\V1\VillageResource;
 use App\Models\Tree;
+use App\Models\User;
 use App\Models\Village;
 use App\Services\TerritoryScopeService;
+use App\Support\BanyumasRegionData;
 use App\Traits\ApiResponse;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -20,13 +22,54 @@ class VillageController extends Controller
     public function __construct(protected TerritoryScopeService $territoryScope) {}
 
     /**
+     * Structured, versioned administrative reference catalog for Kabupaten Banyumas
+     * (Provinsi -> Kabupaten/Kota -> Kecamatan -> Desa) per FR-TG-01 & FR-TG-02.
+     */
+    public function referenceCatalog(): JsonResponse
+    {
+        $districts = [];
+        foreach (BanyumasRegionData::DISTRICTS as $districtName => $villages) {
+            $districtCode = BanyumasRegionData::DISTRICT_CODES[$districtName] ?? BanyumasRegionData::UNKNOWN_DISTRICT_CODE;
+            $districts[] = [
+                'code' => $districtCode,
+                'name' => $districtName,
+                'villages' => array_map(static fn (array $v): array => [
+                    'code' => $v['code'],
+                    'name' => $v['name'],
+                    'village_code' => "{$districtCode}.{$v['code']}",
+                ], $villages),
+            ];
+        }
+
+        return $this->successResponse([
+            'source' => 'Kemendagri Kode & Data Wilayah Administrasi Pemerintahan (33.02 Kabupaten Banyumas)',
+            'version' => '33.02-banyumas-v1',
+            'effective_date' => '2025-01-01',
+            'provinces' => [
+                [
+                    'code' => '33',
+                    'name' => BanyumasRegionData::PROVINCE,
+                    'regencies' => [
+                        [
+                            'code' => '33.02',
+                            'name' => BanyumasRegionData::REGENCY,
+                            'districts' => $districts,
+                        ],
+                    ],
+                ],
+            ],
+        ], 'Katalog referensi wilayah Kabupaten Banyumas berhasil dimuat');
+    }
+
+    /**
      * Display a listing of villages with block, garden, and tree counts.
      */
     public function index(Request $request): JsonResponse
     {
-        $query = $this->baseVillageQuery();
+        $user = $request->user();
+        $query = $this->baseVillageQuery($user);
 
-        $accessibleVillageIds = $this->territoryScope->getAccessibleVillageIds($request->user());
+        $accessibleVillageIds = $this->territoryScope->getAccessibleVillageIds($user);
         if ($accessibleVillageIds !== null) {
             $query->whereIn('villages.id', $accessibleVillageIds);
         }
@@ -73,7 +116,7 @@ class VillageController extends Controller
     public function store(VillageRequest $request): JsonResponse
     {
         $village = Village::create($request->validated());
-        $village = $this->baseVillageQuery()->find($village->id);
+        $village = $this->baseVillageQuery($request->user())->find($village->id);
 
         return $this->successResponse(
             new VillageResource($village),
@@ -87,15 +130,30 @@ class VillageController extends Controller
      */
     public function show(Request $request, string $id): JsonResponse
     {
-        $accessibleBlockIds = $this->territoryScope->getAccessibleBlockIds($request->user());
+        $user = $request->user();
+        $accessibleBlockIds = $this->territoryScope->getAccessibleBlockIds($user);
+        $accessibleGardenIds = $this->territoryScope->getAccessibleGardenIds($user);
 
-        $village = $this->baseVillageQuery()
+        $village = $this->baseVillageQuery($user)
             ->with([
-                'blocks' => function ($query) use ($accessibleBlockIds) {
+                'blocks' => function ($query) use ($accessibleBlockIds, $accessibleGardenIds) {
                     if ($accessibleBlockIds !== null) {
                         $query->whereIn('blocks.id', $accessibleBlockIds);
                     }
-                    $query->withCount(['gardens', 'trees'])->orderBy('name');
+                    $query
+                        ->withCount([
+                            'gardens' => function (Builder $gq) use ($accessibleGardenIds) {
+                                if ($accessibleGardenIds !== null) {
+                                    $gq->whereIn('gardens.id', $accessibleGardenIds);
+                                }
+                            },
+                            'trees' => function (Builder $tq) use ($accessibleGardenIds) {
+                                if ($accessibleGardenIds !== null) {
+                                    $tq->whereIn('gardens.id', $accessibleGardenIds);
+                                }
+                            },
+                        ])
+                        ->orderBy('name');
                 },
             ])
             ->find($id);
@@ -104,7 +162,7 @@ class VillageController extends Controller
             return $this->errorResponse('Desa tidak ditemukan', 404);
         }
 
-        if (! $this->territoryScope->canAccessVillage($request->user(), $village->id)) {
+        if (! $this->territoryScope->canAccessVillage($user, $village->id)) {
             return $this->errorResponse('Anda tidak memiliki akses ke desa ini', 403);
         }
 
@@ -127,7 +185,7 @@ class VillageController extends Controller
         }
 
         $village->update($request->validated());
-        $village = $this->baseVillageQuery()->find($village->id);
+        $village = $this->baseVillageQuery($request->user())->find($village->id);
 
         return $this->successResponse(new VillageResource($village), 'Desa berhasil diperbarui');
     }
@@ -157,21 +215,43 @@ class VillageController extends Controller
     }
 
     /**
-     * Base query for Village including blocks, gardens, and trees counts without N+1 queries.
+     * Base query for Village including scoped blocks, gardens, and trees counts without N+1 queries.
      *
      * @return Builder<Village>
      */
-    protected function baseVillageQuery(): Builder
+    protected function baseVillageQuery(?User $user = null): Builder
     {
+        $accessibleBlockIds = $user ? $this->territoryScope->getAccessibleBlockIds($user) : null;
+        $accessibleGardenIds = $user ? $this->territoryScope->getAccessibleGardenIds($user) : null;
+
+        $treesSubquery = Tree::query()
+            ->selectRaw('COUNT(*)')
+            ->join('gardens', 'trees.garden_id', '=', 'gardens.id')
+            ->join('blocks', 'gardens.block_id', '=', 'blocks.id')
+            ->whereNull('gardens.deleted_at')
+            ->whereNull('blocks.deleted_at')
+            ->whereColumn('blocks.village_id', 'villages.id');
+
+        if ($accessibleGardenIds !== null) {
+            $treesSubquery->whereIn('gardens.id', $accessibleGardenIds);
+        }
+
         return Village::query()
             ->select('villages.*')
-            ->withCount(['blocks', 'gardens'])
+            ->withCount([
+                'blocks' => function (Builder $q) use ($accessibleBlockIds) {
+                    if ($accessibleBlockIds !== null) {
+                        $q->whereIn('blocks.id', $accessibleBlockIds);
+                    }
+                },
+                'gardens' => function (Builder $q) use ($accessibleGardenIds) {
+                    if ($accessibleGardenIds !== null) {
+                        $q->whereIn('gardens.id', $accessibleGardenIds);
+                    }
+                },
+            ])
             ->addSelect([
-                'trees_count' => Tree::query()
-                    ->selectRaw('COUNT(*)')
-                    ->join('gardens', 'trees.garden_id', '=', 'gardens.id')
-                    ->join('blocks', 'gardens.block_id', '=', 'blocks.id')
-                    ->whereColumn('blocks.village_id', 'villages.id'),
+                'trees_count' => $treesSubquery,
             ]);
     }
 }

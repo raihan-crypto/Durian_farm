@@ -4,12 +4,16 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\Block;
+use App\Models\Farmer;
 use App\Models\FertilizationRecord;
 use App\Models\FloweringRecord;
 use App\Models\FruitDevelopmentRecord;
 use App\Models\Garden;
 use App\Models\HarvestRecord;
+use App\Models\HarvestSession;
+use App\Models\Owner;
 use App\Models\SprayingRecord;
+use App\Models\SyncLog;
 use App\Models\Tree;
 use App\Models\TreeMeasurement;
 use App\Models\Village;
@@ -45,15 +49,19 @@ class DashboardController extends Controller
         $accessibleBlockIds = $this->territoryScope->getAccessibleBlockIds($user);
         $accessibleGardenIds = $this->territoryScope->getAccessibleGardenIds($user);
 
+        $isAdmin = $user && ($user->hasRole('super_admin') || $user->hasRole('admin'));
+        $roleKey = $isAdmin ? 'admin' : 'scoped';
         $mutationTime = (int) Cache::get("org:{$orgId}:last_mutation_time", 0);
-        $scopeHash = md5(json_encode([$accessibleVillageIds, $accessibleBlockIds, $accessibleGardenIds]));
-        $cacheKey = "org:{$orgId}:dashboard:summary:{$scopeHash}:{$mutationTime}";
+        $scopeHash = md5(json_encode([$roleKey, $user?->id, $accessibleVillageIds, $accessibleBlockIds, $accessibleGardenIds]));
+        $cacheKey = "org:{$orgId}:dashboard:summary:v2:{$scopeHash}:{$mutationTime}";
 
         if ($request->boolean('fresh')) {
             Cache::forget($cacheKey);
         }
 
         $summaryData = Cache::remember($cacheKey, self::DASHBOARD_CACHE_TTL_SECONDS, function () use (
+            $user,
+            $isAdmin,
             $accessibleVillageIds,
             $accessibleBlockIds,
             $accessibleGardenIds
@@ -122,12 +130,107 @@ class DashboardController extends Controller
                 ->selectRaw('COUNT(id) as total_records, COALESCE(SUM(fruit_count), 0) as total_fruits, COALESCE(SUM(total_weight_kg), 0) as total_weight_kg')
                 ->first();
 
+            // Actors count scoped per PRD_SISTEM_DURIAN_FARM §4.6 & PRODUCT_DESIGN_SPEC §9
+            $ownersCount = $isAdmin
+                ? Owner::query()->count()
+                : ($accessibleGardenIds !== null
+                    ? (empty($accessibleGardenIds)
+                        ? ($user?->ownerProfile ? 1 : 0)
+                        : Owner::query()->whereHas('gardenOwners', fn ($q) => $q->whereIn('garden_id', $accessibleGardenIds))->count())
+                    : 0);
+
+            $farmersCount = $isAdmin
+                ? Farmer::query()->count()
+                : ($accessibleGardenIds !== null
+                    ? (empty($accessibleGardenIds)
+                        ? 0
+                        : Farmer::query()->where(function ($q) use ($accessibleGardenIds, $accessibleBlockIds) {
+                            $q->whereHas('gardenFarmers', fn ($sq) => $sq->whereIn('garden_id', $accessibleGardenIds));
+                            if (! empty($accessibleBlockIds)) {
+                                $q->orWhereHas('blockFarmers', fn ($sq) => $sq->whereIn('block_id', $accessibleBlockIds));
+                            }
+                        })->count())
+                    : 0);
+
+            // Harvest trend from latest 8 sessions (with explicit date & unit)
+            $harvestTrend = HarvestSession::query()
+                ->when($accessibleGardenIds !== null, function ($q) use ($accessibleGardenIds) {
+                    if (empty($accessibleGardenIds)) {
+                        $q->whereRaw('1 = 0');
+                    } else {
+                        $q->whereIn('garden_id', $accessibleGardenIds);
+                    }
+                })
+                ->with('garden:id,name')
+                ->withSum('records', 'total_weight_kg')
+                ->withSum('records', 'fruit_count')
+                ->orderByDesc('harvest_date')
+                ->limit(8)
+                ->get()
+                ->reverse()
+                ->values()
+                ->map(fn (HarvestSession $s) => [
+                    'session_id' => $s->id,
+                    'session_name' => $s->session_name,
+                    'garden_name' => $s->garden?->name,
+                    'harvest_date' => $s->harvest_date?->toDateString(),
+                    'total_fruits' => (int) ($s->records_sum_fruit_count ?? 0),
+                    'total_weight_kg' => round((float) ($s->records_sum_total_weight_kg ?? 0), 3),
+                ]);
+
+            // Latest 5 harvest records
+            $latestHarvests = HarvestRecord::query()
+                ->when($accessibleGardenIds !== null, function ($q) use ($accessibleGardenIds) {
+                    if (empty($accessibleGardenIds)) {
+                        $q->whereRaw('1 = 0');
+                    } else {
+                        $q->whereIn('garden_id', $accessibleGardenIds);
+                    }
+                })
+                ->with(['tree:id,tree_code,tree_name,variety_id', 'tree.variety:id,name', 'garden:id,name', 'session:id,harvest_date,session_name'])
+                ->latest()
+                ->limit(5)
+                ->get()
+                ->map(fn (HarvestRecord $r) => [
+                    'id' => $r->id,
+                    'harvest_date' => $r->session?->harvest_date?->toDateString() ?? $r->created_at?->toDateString(),
+                    'garden_name' => $r->garden?->name,
+                    'tree_code' => $r->tree?->tree_code,
+                    'tree_name' => $r->tree?->tree_name,
+                    'variety_name' => $r->tree?->variety?->name,
+                    'fruit_count' => (int) $r->fruit_count,
+                    'total_weight_kg' => round((float) $r->total_weight_kg, 3),
+                ])
+                ->values();
+
+            // Sync status summary strictly for authorized admins
+            $syncStatus = null;
+            if ($isAdmin) {
+                $syncCounts = SyncLog::query()
+                    ->selectRaw('sync_status, COUNT(*) as total')
+                    ->groupBy('sync_status')
+                    ->pluck('total', 'sync_status');
+
+                $lastSyncedAt = SyncLog::query()->max('synced_at') ?? SyncLog::query()->max('created_at');
+
+                $syncStatus = [
+                    'synced_count' => (int) ($syncCounts['synced'] ?? $syncCounts['success'] ?? 0),
+                    'failed_count' => (int) ($syncCounts['failed'] ?? 0),
+                    'conflict_count' => (int) ($syncCounts['conflict'] ?? 0),
+                    'last_synced_at' => $lastSyncedAt ? Carbon::parse($lastSyncedAt)->toISOString() : null,
+                ];
+            }
+
             return [
                 'territory' => [
                     'villages_count' => $villagesCount,
                     'blocks_count' => $blocksCount,
                     'gardens_count' => $gardensCount,
                     'trees_count' => $treesCount,
+                ],
+                'actors' => [
+                    'owners_count' => (int) $ownersCount,
+                    'farmers_count' => (int) $farmersCount,
                 ],
                 'trees_by_status' => $treesByStatus,
                 'trees_by_variety' => $treesByVariety,
@@ -137,6 +240,9 @@ class DashboardController extends Controller
                     'total_fruits' => (int) ($harvestStats->total_fruits ?? 0),
                     'total_weight_kg' => round((float) ($harvestStats->total_weight_kg ?? 0), 3),
                 ],
+                'harvest_trend' => $harvestTrend,
+                'latest_harvests' => $latestHarvests,
+                'sync_status' => $syncStatus,
             ];
         });
 

@@ -1,6 +1,6 @@
 import { ApiError, type ApiClient } from '../api/client';
 import type { TokenStorage } from './tokenStorage';
-import type { ApiUser } from '../types/api';
+import type { ApiUser, RegisterRequestPayload } from '../types/api';
 
 export interface AuthSnapshot {
   user: ApiUser | null;
@@ -17,6 +17,7 @@ export interface AuthSession {
   start(): () => void;
   restoreSession(): Promise<void>;
   login(email: string, password: string): Promise<void>;
+  register(payload: RegisterRequestPayload): Promise<void>;
   logout(): Promise<void>;
   clearState(): void;
 }
@@ -113,6 +114,21 @@ export function createAuthSession(client: ApiClient, storage: TokenStorage): Aut
     async login(email: string, password: string): Promise<void> {
       const version = ++sessionVersion;
       const res = await client.login(email, password);
+      if (version !== sessionVersion) {
+        return;
+      }
+      storage.set(res.token);
+      setSnapshot({
+        user: res.user,
+        roles: res.roles,
+        permissions: res.permissions,
+        loading: false,
+      });
+    },
+
+    async register(payload: RegisterRequestPayload): Promise<void> {
+      const version = ++sessionVersion;
+      const res = await client.register(payload);
       if (version !== sessionVersion) {
         return;
       }

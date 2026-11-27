@@ -3,8 +3,8 @@
     "private": true,
     "type": "module",
     "scripts": {
-        "build": "vite build",
-        "dev": "vite"
+        "build": "node scripts/run-vite.mjs build",
+        "dev": "node scripts/run-vite.mjs"
     },
     "devDependencies": {
         "@tailwindcss/vite": "^4.0.0",
