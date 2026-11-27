@@ -125,13 +125,6 @@ export function VillagesPage({ onNavigate }: VillagesPageProps) {
       activePage="villages"
       breadcrumbTitle="Desa"
       onNavigate={onNavigate}
-      topbarActions={
-        canManage ? (
-          <button type="button" className="btn btn-primary" onClick={openCreate}>
-            Tambah Desa
-          </button>
-        ) : undefined
-      }
     >
       <section className="card">
         <div className="page-header-row">
@@ -141,7 +134,7 @@ export function VillagesPage({ onNavigate }: VillagesPageProps) {
               Total {formatNumberId(pagination.total)} desa terdaftar pada cakupan wilayah Anda.
             </p>
           </div>
-          <div className="toolbar-controls">
+          <div className="page-header-actions">
             <label className="sr-only" htmlFor="village-search">
               Cari desa
             </label>
@@ -153,6 +146,11 @@ export function VillagesPage({ onNavigate }: VillagesPageProps) {
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari nama desa, kecamatan, kabupaten…"
             />
+            {canManage && (
+              <button type="button" className="btn btn-primary" onClick={openCreate}>
+                Tambah Desa
+              </button>
+            )}
           </div>
         </div>
 

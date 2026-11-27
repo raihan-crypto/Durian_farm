@@ -227,29 +227,18 @@ export function ProductsPage({ onNavigate }: ProductsPageProps) {
   return (
     <AdminLayout
       activePage="products"
-      breadcrumbTitle="Produk Pertanian (Pupuk)"
+      breadcrumbTitle="Produk Pertanian"
       onNavigate={onNavigate}
-      topbarActions={
-        canManage ? (
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={tab === 'products' ? openCreateProduct : openCreateCategory}
-          >
-            {tab === 'products' ? 'Tambah produk' : 'Tambah kategori'}
-          </button>
-        ) : undefined
-      }
     >
       <section className="card">
         <div className="page-header-row">
           <div>
-            <h1 className="page-title">Produk Pertanian (Pupuk)</h1>
+            <h1 className="page-title">Produk Pertanian</h1>
             <p className="text-body text-secondary">
               Master pupuk, pestisida, dan sarana perawatan yang dipakai pada pencatatan aktivitas kebun.
             </p>
           </div>
-          <div className="toolbar-controls">
+          <div className="page-header-actions">
             {tab === 'products' && (
               <select
                 aria-label="Filter status produk"
@@ -270,6 +259,15 @@ export function ProductsPage({ onNavigate }: ProductsPageProps) {
               onChange={(e) => setSearch(e.target.value)}
               placeholder={tab === 'products' ? 'Cari nama, merek, bahan aktif…' : 'Cari kategori…'}
             />
+            {canManage && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={tab === 'products' ? openCreateProduct : openCreateCategory}
+              >
+                {tab === 'products' ? 'Tambah Produk' : 'Tambah Kategori'}
+              </button>
+            )}
           </div>
         </div>
 

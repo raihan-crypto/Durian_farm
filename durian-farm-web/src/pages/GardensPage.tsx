@@ -291,17 +291,6 @@ export function GardensPage({ onNavigate }: GardensPageProps) {
       activePage="gardens"
       breadcrumbTitle="Kebun"
       onNavigate={onNavigate}
-      topbarActions={
-        canManage ? (
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => setShowCreateWizard(true)}
-          >
-            Tambah kebun
-          </button>
-        ) : undefined
-      }
     >
       <section className="card">
         <div className="page-header-row">
@@ -314,7 +303,7 @@ export function GardensPage({ onNavigate }: GardensPageProps) {
             </p>
           </div>
 
-          <div className="gardens-search-bar">
+          <div className="page-header-actions">
             <form onSubmit={handleSearchSubmit} className="search-form" role="search">
               <label htmlFor="gardens-search-input" className="sr-only">
                 Cari kebun
@@ -350,6 +339,16 @@ export function GardensPage({ onNavigate }: GardensPageProps) {
             >
               Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
             </button>
+
+            {canManage && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setShowCreateWizard(true)}
+              >
+                Tambah Kebun
+              </button>
+            )}
           </div>
         </div>
 

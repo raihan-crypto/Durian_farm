@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } fr
 import { apiClient, ApiError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { AdminLayout } from '../components/AdminLayout';
+import { ModalDialog } from '../components/ModalDialog';
 import { QrCodeModal } from '../components/QrCodeModal';
+import { TREE_STATUS_OPTIONS, TreeStatusBadge } from '../components/TreeStatusBadge';
 import { ROUTES } from '../router';
 import type {
   DurianVarietyItem,
@@ -18,16 +20,6 @@ interface TreeDetailPageProps {
   treeId: string;
   onNavigate: (path: string) => void;
 }
-
-const STATUS_OPTIONS = [
-  { value: 'active', label: 'Aktif' },
-  { value: 'monitoring', label: 'Dalam pemantauan' },
-  { value: 'sick', label: 'Sakit' },
-  { value: 'inactive', label: 'Nonaktif' },
-  { value: 'unproductive', label: 'Tidak produktif' },
-  { value: 'dead', label: 'Mati' },
-  { value: 'removed', label: 'Dihapus' },
-];
 
 const TIMELINE_LABELS: Record<string, string> = {
   measurement: 'Pengukuran',
@@ -68,7 +60,7 @@ export function TreeDetailPage({ treeId, onNavigate }: TreeDetailPageProps) {
   const [savingMeasure, setSavingMeasure] = useState(false);
   const [measureError, setMeasureError] = useState<string | null>(null);
 
-  // Edit tree modal (with NIK change warning per PRODUCT_DESIGN_SPEC §6)
+  // Edit tree modal (with Kode Pohon recalculation notice)
   const [showEdit, setShowEdit] = useState(false);
   const [gardens, setGardens] = useState<GardenItem[]>([]);
   const [varieties, setVarieties] = useState<DurianVarietyItem[]>([]);
@@ -81,7 +73,7 @@ export function TreeDetailPage({ treeId, onNavigate }: TreeDetailPageProps) {
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
 
-  // Delete tree modal (dependency guard guidance)
+  // Delete tree modal
   const [showDelete, setShowDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -191,6 +183,7 @@ export function TreeDetailPage({ treeId, onNavigate }: TreeDetailPageProps) {
     setError(null);
     try {
       await apiClient.deleteTree(tree.id);
+      setShowDelete(false);
       onNavigate(ROUTES.trees);
     } catch (err) {
       setShowDelete(false);
@@ -294,27 +287,19 @@ export function TreeDetailPage({ treeId, onNavigate }: TreeDetailPageProps) {
   }
 
   const timelineItems = historyData?.timeline ?? [];
-  const willAffectNik =
+  const willAffectCode =
     tree !== null &&
     (editGardenId !== tree.garden_id || (editVarietyId || null) !== (tree.variety_id || null));
+
+  const primaryTreeCode = tree ? tree.tree_identity_number || tree.tree_code : '';
+  const hasSeparateLocalCode =
+    tree && tree.tree_identity_number && tree.tree_code && tree.tree_identity_number !== tree.tree_code;
 
   return (
     <AdminLayout
       activePage="trees"
-      breadcrumbTitle={tree ? `Pohon / ${tree.tree_name || tree.tree_code}` : 'Detail Pohon'}
+      breadcrumbTitle={tree ? `Pohon Durian / ${tree.tree_name || tree.tree_code}` : 'Detail Pohon'}
       onNavigate={onNavigate}
-      topbarActions={
-        <div className="row-actions">
-          <button type="button" className="btn btn-secondary" onClick={() => onNavigate(ROUTES.trees)}>
-            ← Daftar Pohon
-          </button>
-          {tree && (
-            <button type="button" className="btn btn-outline" onClick={() => setShowQrModal(true)}>
-              Lihat &amp; Unduh QR
-            </button>
-          )}
-        </div>
-      }
     >
       {feedback && (
         <div className="alert-box alert-box--info" role="status">
@@ -336,28 +321,49 @@ export function TreeDetailPage({ treeId, onNavigate }: TreeDetailPageProps) {
       ) : tree ? (
         <>
           <section className="card">
+            <nav className="breadcrumb-trail" aria-label="Jejak pohon">
+              <button
+                type="button"
+                className="breadcrumb-link"
+                onClick={() => onNavigate(ROUTES.trees)}
+              >
+                Pohon Durian
+              </button>
+              {tree.garden && (
+                <>
+                  <span aria-hidden="true">/</span>
+                  <button
+                    type="button"
+                    className="breadcrumb-link"
+                    onClick={() => onNavigate(ROUTES.gardenDetail(tree.garden_id))}
+                  >
+                    {tree.garden.name}
+                  </button>
+                </>
+              )}
+              <span aria-hidden="true">/</span>
+              <span>{tree.tree_name || tree.tree_code}</span>
+            </nav>
+
             <div className="page-header-row">
               <div>
-                <span
-                  className={
-                    tree.status === 'active'
-                      ? 'status-badge status-badge--success'
-                      : tree.status === 'sick' || tree.status === 'dead'
-                        ? 'status-badge status-badge--error'
-                        : 'status-badge status-badge--warning'
-                  }
-                >
-                  <span>{tree.status_label || tree.status}</span>
-                </span>
+                <TreeStatusBadge status={tree.status} />
                 <h1 className="page-title" style={{ marginTop: 8 }}>
                   {tree.tree_name || tree.tree_code}
                 </h1>
-                <p className="text-sm text-secondary">
-                  NIK Sistem: <strong className="inline-code">{tree.tree_identity_number || tree.tree_code}</strong> • Kode pohon:{' '}
-                  {tree.tree_code}
+                <p className="text-sm text-secondary" style={{ marginTop: 4 }}>
+                  Kode Pohon: <strong className="inline-code">{primaryTreeCode}</strong>
+                  {hasSeparateLocalCode ? ` • Kode lokal: ${tree.tree_code}` : ''}
                 </p>
               </div>
-              <div className="row-actions">
+              <div className="page-header-actions">
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() => setShowQrModal(true)}
+                >
+                  Lihat &amp; Unduh QR
+                </button>
                 {canMeasure && (
                   <button
                     type="button"
@@ -367,13 +373,13 @@ export function TreeDetailPage({ treeId, onNavigate }: TreeDetailPageProps) {
                       setShowMeasure(true);
                     }}
                   >
-                    Tambah pengukuran
+                    Tambah Pengukuran
                   </button>
                 )}
                 {canManage && (
                   <>
                     <button type="button" className="btn btn-secondary" onClick={openEditModal}>
-                      Ubah pohon
+                      Edit
                     </button>
                     <button
                       type="button"
@@ -390,7 +396,18 @@ export function TreeDetailPage({ treeId, onNavigate }: TreeDetailPageProps) {
             <div className="meta-grid" style={{ marginTop: 20 }}>
               <div className="meta-tile">
                 <span className="meta-tile-label">Konteks Wilayah &amp; Kebun</span>
-                <span className="meta-tile-value">{tree.garden?.name ?? 'Belum tersedia'}</span>
+                {tree.garden ? (
+                  <button
+                    type="button"
+                    className="table-primary-link"
+                    style={{ textAlign: 'left', justifySelf: 'start' }}
+                    onClick={() => onNavigate(ROUTES.gardenDetail(tree.garden_id))}
+                  >
+                    {tree.garden.name}
+                  </button>
+                ) : (
+                  <span className="meta-tile-value">Belum tersedia</span>
+                )}
                 <span className="meta-tile-sub">
                   {tree.garden?.block?.village?.name ?? '-'} → {tree.garden?.block?.name ?? '-'}
                 </span>
@@ -398,6 +415,9 @@ export function TreeDetailPage({ treeId, onNavigate }: TreeDetailPageProps) {
               <div className="meta-tile">
                 <span className="meta-tile-label">Varietas Durian</span>
                 <span className="meta-tile-value">{tree.variety?.name ?? 'Belum tercatat'}</span>
+                {tree.variety?.code && (
+                  <span className="meta-tile-sub">Kode varietas: {tree.variety.code}</span>
+                )}
               </div>
               <div className="meta-tile">
                 <span className="meta-tile-label">Tanggal Tanam</span>
@@ -415,7 +435,7 @@ export function TreeDetailPage({ treeId, onNavigate }: TreeDetailPageProps) {
                   className="kpi-link"
                   onClick={() => setShowQrModal(true)}
                 >
-                  Buka pratinjau &amp; unduh QR →
+                  Pratinjau &amp; unduh QR →
                 </button>
               </div>
             </div>
@@ -423,7 +443,12 @@ export function TreeDetailPage({ treeId, onNavigate }: TreeDetailPageProps) {
 
           {/* Tabs: Pengukuran, Histori Gabungan, Foto Dokumentasi */}
           <section className="card">
-            <div className="tab-strip" role="tablist" aria-label="Detail dan histori pohon" style={{ marginTop: 0 }}>
+            <div
+              className="tab-strip"
+              role="tablist"
+              aria-label="Detail dan histori pohon"
+              style={{ marginTop: 0 }}
+            >
               <button
                 type="button"
                 role="tab"
@@ -456,33 +481,49 @@ export function TreeDetailPage({ treeId, onNavigate }: TreeDetailPageProps) {
             {detailTab === 'measurements' ? (
               <div style={{ marginTop: 16 }}>
                 <p className="panel-sub">
-                  Setiap pengukuran disimpan sebagai histori baru dan tidak pernah menimpa nilai sebelumnya.
+                  Setiap pengukuran disimpan sebagai histori baru dan tidak pernah menimpa nilai
+                  sebelumnya.
                 </p>
                 {measurements.length === 0 ? (
                   <div className="empty-state">
                     <strong>Belum ada catatan pengukuran</strong>
-                    <p>Tekan Tambah pengukuran untuk mencatat tinggi, diameter, atau lebar tajuk.</p>
+                    <p>Tekan Tambah Pengukuran untuk mencatat tinggi, diameter, atau lebar tajuk.</p>
                   </div>
                 ) : (
-                  <div className="table-wrap">
+                  <div
+                    className="table-wrap"
+                    tabIndex={0}
+                    role="region"
+                    aria-label="Tabel riwayat pengukuran pohon"
+                  >
                     <table className="data-table">
                       <thead>
                         <tr>
-                          <th>Tanggal</th>
-                          <th>Tinggi (m)</th>
-                          <th>Diameter (cm)</th>
-                          <th>Tajuk (m)</th>
-                          <th>Pencatat</th>
-                          <th>Catatan</th>
+                          <th scope="col">Tanggal</th>
+                          <th scope="col">Tinggi (m)</th>
+                          <th scope="col">Diameter (cm)</th>
+                          <th scope="col">Tajuk (m)</th>
+                          <th scope="col">Pencatat</th>
+                          <th scope="col">Catatan</th>
                         </tr>
                       </thead>
                       <tbody>
                         {measurements.map((m) => (
                           <tr key={m.id}>
                             <td>{formatDateId(m.measured_at)}</td>
-                            <td>{m.height_m != null ? formatDecimalId(m.height_m) : 'Belum tercatat'}</td>
-                            <td>{m.diameter_cm != null ? formatDecimalId(m.diameter_cm) : 'Belum tercatat'}</td>
-                            <td>{m.canopy_width_m != null ? formatDecimalId(m.canopy_width_m) : 'Belum tercatat'}</td>
+                            <td>
+                              {m.height_m != null ? formatDecimalId(m.height_m) : 'Belum tercatat'}
+                            </td>
+                            <td>
+                              {m.diameter_cm != null
+                                ? formatDecimalId(m.diameter_cm)
+                                : 'Belum tercatat'}
+                            </td>
+                            <td>
+                              {m.canopy_width_m != null
+                                ? formatDecimalId(m.canopy_width_m)
+                                : 'Belum tercatat'}
+                            </td>
                             <td>{m.recorder?.name ?? 'Belum tercatat'}</td>
                             <td>{m.notes || '-'}</td>
                           </tr>
@@ -495,7 +536,8 @@ export function TreeDetailPage({ treeId, onNavigate }: TreeDetailPageProps) {
             ) : detailTab === 'timeline' ? (
               <div style={{ marginTop: 16 }}>
                 <p className="panel-sub">
-                  Urutan kronologis gabungan pengukuran, pemupukan, penyemprotan, pembungaan, perkembangan buah, dan panen.
+                  Urutan kronologis gabungan pengukuran, pemupukan, penyemprotan, pembungaan,
+                  perkembangan buah, dan panen.
                 </p>
                 {timelineItems.length === 0 ? (
                   <div className="empty-state">
@@ -503,13 +545,18 @@ export function TreeDetailPage({ treeId, onNavigate }: TreeDetailPageProps) {
                     <p>Seluruh catatan lapangan dan panen pohon ini akan muncul berurutan di sini.</p>
                   </div>
                 ) : (
-                  <div className="table-wrap">
+                  <div
+                    className="table-wrap"
+                    tabIndex={0}
+                    role="region"
+                    aria-label="Tabel histori aktivitas dan panen pohon"
+                  >
                     <table className="data-table">
                       <thead>
                         <tr>
-                          <th>Tanggal</th>
-                          <th>Jenis</th>
-                          <th>Ringkasan</th>
+                          <th scope="col">Tanggal</th>
+                          <th scope="col">Jenis</th>
+                          <th scope="col">Ringkasan</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -532,7 +579,11 @@ export function TreeDetailPage({ treeId, onNavigate }: TreeDetailPageProps) {
             ) : (
               <div style={{ marginTop: 16, display: 'grid', gap: 16 }}>
                 {canMeasure && (
-                  <form onSubmit={handleUploadPhoto} className="card-raised" style={{ display: 'grid', gap: 12 }}>
+                  <form
+                    onSubmit={handleUploadPhoto}
+                    className="card-raised"
+                    style={{ display: 'grid', gap: 12 }}
+                  >
                     <strong>Unggah Foto Dokumentasi Pohon</strong>
                     {photoError && (
                       <div className="alert-box alert-box--error" role="alert">
@@ -574,11 +625,17 @@ export function TreeDetailPage({ treeId, onNavigate }: TreeDetailPageProps) {
                           alt="Pratinjau foto pohon"
                           style={{ width: 88, height: 88, objectFit: 'cover', borderRadius: 8 }}
                         />
-                        <span className="text-sm text-secondary">Siap diunggah ke penyimpanan server</span>
+                        <span className="text-sm text-secondary">
+                          Siap diunggah ke penyimpanan server
+                        </span>
                       </div>
                     )}
                     <div className="row-actions">
-                      <button type="submit" className="btn btn-primary btn-compact" disabled={uploadingPhoto}>
+                      <button
+                        type="submit"
+                        className="btn btn-primary btn-compact"
+                        disabled={uploadingPhoto}
+                      >
                         {uploadingPhoto ? 'Mengunggah…' : 'Unggah foto'}
                       </button>
                     </div>
@@ -594,8 +651,21 @@ export function TreeDetailPage({ treeId, onNavigate }: TreeDetailPageProps) {
                   <div className="photo-grid">
                     {tree.photos.map((p) => (
                       <figure key={p.id} className="photo-figure">
-                        {p.url && <img src={p.thumbnail_url || p.url} alt={p.caption || 'Foto pohon'} loading="lazy" />}
-                        <figcaption style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        {p.url && (
+                          <img
+                            src={p.thumbnail_url || p.url}
+                            alt={p.caption || 'Foto pohon'}
+                            loading="lazy"
+                          />
+                        )}
+                        <figcaption
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 8,
+                          }}
+                        >
                           <span>{p.caption || 'Dokumentasi pohon'}</span>
                           {canManage && (
                             <button
@@ -627,256 +697,293 @@ export function TreeDetailPage({ treeId, onNavigate }: TreeDetailPageProps) {
         </>
       ) : null}
 
-      {showMeasure && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="meas-title">
-          <div className="modal-card modal-card--wide">
-            <h2 id="meas-title">Tambah Pengukuran Pohon</h2>
-            <p className="text-sm text-secondary">
-              Konteks: <strong>{tree?.tree_name || tree?.tree_code}</strong> ({tree?.garden?.name ?? 'Kebun'})
-            </p>
-            {measureError && (
-              <div className="alert-box alert-box--error" role="alert">
-                <span className="alert-icon" aria-hidden="true">!</span>
-                <span>{measureError}</span>
-              </div>
-            )}
-            <form onSubmit={handleSaveMeasurement} className="auth-form">
-              <div className="field">
-                <label htmlFor="m-date" className="field-label">Tanggal Pengukuran</label>
-                <input
-                  id="m-date"
-                  type="date"
-                  className="field-input"
-                  value={measuredAt}
-                  onChange={(e) => setMeasuredAt(e.target.value)}
-                />
-              </div>
-              <div className="form-grid-2">
-                <div className="field">
-                  <label htmlFor="m-height" className="field-label">Tinggi Pohon (m)</label>
-                  <input
-                    id="m-height"
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    className="field-input"
-                    value={heightM}
-                    onChange={(e) => setHeightM(e.target.value)}
-                    placeholder="Contoh: 4.5"
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="m-diam" className="field-label">Diameter Batang (cm)</label>
-                  <input
-                    id="m-diam"
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    className="field-input"
-                    value={diameterCm}
-                    onChange={(e) => setDiameterCm(e.target.value)}
-                    placeholder="Contoh: 18.5"
-                  />
-                </div>
-              </div>
-              <div className="field">
-                <label htmlFor="m-canopy" className="field-label">Lebar Tajuk (m)</label>
-                <input
-                  id="m-canopy"
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  className="field-input"
-                  value={canopyM}
-                  onChange={(e) => setCanopyM(e.target.value)}
-                  placeholder="Contoh: 3.2"
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="m-notes" className="field-label">Catatan (Opsional)</label>
-                <input
-                  id="m-notes"
-                  type="text"
-                  className="field-input"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                />
-              </div>
-              <div className="modal-actions">
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={savingMeasure}
-                  onClick={() => setShowMeasure(false)}
-                >
-                  Batal
-                </button>
-                <button type="submit" className="btn btn-primary" disabled={savingMeasure}>
-                  {savingMeasure ? 'Menyimpan…' : 'Simpan pengukuran'}
-                </button>
-              </div>
-            </form>
+      <ModalDialog
+        open={showMeasure}
+        titleId="meas-title"
+        onClose={() => setShowMeasure(false)}
+        busy={savingMeasure}
+        wide
+      >
+        <h2 id="meas-title">Tambah Pengukuran Pohon</h2>
+        <p className="text-sm text-secondary">
+          Konteks: <strong>{tree?.tree_name || tree?.tree_code}</strong> (
+          {tree?.garden?.name ?? 'Kebun'})
+        </p>
+        {measureError && (
+          <div className="alert-box alert-box--error" role="alert">
+            <span className="alert-icon" aria-hidden="true">!</span>
+            <span>{measureError}</span>
           </div>
-        </div>
-      )}
-
-      {showEdit && tree && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="edit-tree-title">
-          <div className="modal-card modal-card--wide">
-            <h2 id="edit-tree-title">Ubah Data Pohon</h2>
-            {editError && (
-              <div className="alert-box alert-box--error" role="alert">
-                <span className="alert-icon" aria-hidden="true">!</span>
-                <span>{editError}</span>
-              </div>
-            )}
-            {willAffectNik && (
-              <div className="alert-box alert-box--info" role="status">
-                <span className="alert-icon" aria-hidden="true">i</span>
-                <span>
-                  Perubahan kebun atau varietas akan memperbarui NIK sistem pohon ini secara otomatis dan tercatat di audit log.
-                </span>
-              </div>
-            )}
-            <form onSubmit={handleSaveEdit} className="auth-form">
-              <div className="field">
-                <label htmlFor="et-garden" className="field-label">Kebun</label>
-                <select
-                  id="et-garden"
-                  className="field-input"
-                  value={editGardenId}
-                  onChange={(e) => setEditGardenId(e.target.value)}
-                >
-                  {gardens.length === 0 && tree.garden && (
-                    <option value={tree.garden_id}>{tree.garden.name}</option>
-                  )}
-                  {gardens.map((g) => (
-                    <option key={g.id} value={g.id}>{g.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="form-grid-2">
-                <div className="field">
-                  <label htmlFor="et-variety" className="field-label">Varietas</label>
-                  <select
-                    id="et-variety"
-                    className="field-input"
-                    value={editVarietyId}
-                    onChange={(e) => setEditVarietyId(e.target.value)}
-                  >
-                    <option value="">-- Belum dipilih --</option>
-                    {varieties.map((v) => (
-                      <option key={v.id} value={v.id}>{v.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label htmlFor="et-status" className="field-label">Status Kondisi</label>
-                  <select
-                    id="et-status"
-                    className="field-input"
-                    value={editStatus}
-                    onChange={(e) => setEditStatus(e.target.value)}
-                  >
-                    {STATUS_OPTIONS.map((s) => (
-                      <option key={s.value} value={s.value}>{s.label}</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              <div className="form-grid-2">
-                <div className="field">
-                  <label htmlFor="et-name" className="field-label">Nama / Label Pohon</label>
-                  <input
-                    id="et-name"
-                    type="text"
-                    className="field-input"
-                    value={editTreeName}
-                    onChange={(e) => setEditTreeName(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="et-planted" className="field-label">Tanggal Tanam</label>
-                  <input
-                    id="et-planted"
-                    type="date"
-                    className="field-input"
-                    value={editPlantedAt}
-                    onChange={(e) => setEditPlantedAt(e.target.value)}
-                  />
-                </div>
-              </div>
-              <div className="field">
-                <label htmlFor="et-notes" className="field-label">Catatan (Opsional)</label>
-                <input
-                  id="et-notes"
-                  type="text"
-                  className="field-input"
-                  value={editNotes}
-                  onChange={(e) => setEditNotes(e.target.value)}
-                />
-              </div>
-              <div className="modal-actions">
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={savingEdit}
-                  onClick={() => setShowEdit(false)}
-                >
-                  Batal
-                </button>
-                <button type="submit" className="btn btn-primary" disabled={savingEdit}>
-                  {savingEdit ? 'Menyimpan…' : 'Simpan perubahan'}
-                </button>
-              </div>
-            </form>
+        )}
+        <form onSubmit={handleSaveMeasurement} className="auth-form">
+          <div className="field">
+            <label htmlFor="m-date" className="field-label">
+              Tanggal Pengukuran
+            </label>
+            <input
+              id="m-date"
+              type="date"
+              className="field-input"
+              value={measuredAt}
+              onChange={(e) => setMeasuredAt(e.target.value)}
+            />
           </div>
-        </div>
-      )}
-
-      {showDelete && tree && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="del-tree-title">
-          <div className="modal-card">
-            <h2 id="del-tree-title">Hapus Pohon?</h2>
-            <p className="text-body text-secondary">
-              {measurements.length > 0 || timelineItems.length > 0
-                ? 'Pohon ini sudah memiliki riwayat pengukuran, aktivitas, atau panen sehingga penghapusan akan ditolak server demi menjaga histori. Gunakan tombol "Ubah pohon" untuk mengubah status kondisi pohon (mis. Mati / Dihapus).'
-                : `Anda akan menghapus lunak pohon "${tree.tree_name || tree.tree_code}".`}
-            </p>
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={deleting}
-                onClick={() => setShowDelete(false)}
-              >
-                Batal
-              </button>
-              {measurements.length > 0 || timelineItems.length > 0 ? (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => {
-                    setShowDelete(false);
-                    openEditModal();
-                  }}
-                >
-                  Ubah Status Pohon
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-danger"
-                  disabled={deleting}
-                  onClick={() => void handleDeleteTree()}
-                >
-                  {deleting ? 'Menghapus…' : 'Hapus Pohon'}
-                </button>
-              )}
+          <div className="form-grid-2">
+            <div className="field">
+              <label htmlFor="m-height" className="field-label">
+                Tinggi Pohon (m)
+              </label>
+              <input
+                id="m-height"
+                type="number"
+                step="0.01"
+                min="0"
+                className="field-input"
+                value={heightM}
+                onChange={(e) => setHeightM(e.target.value)}
+                placeholder="Contoh: 4.5"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="m-diam" className="field-label">
+                Diameter Batang (cm)
+              </label>
+              <input
+                id="m-diam"
+                type="number"
+                step="0.1"
+                min="0"
+                className="field-input"
+                value={diameterCm}
+                onChange={(e) => setDiameterCm(e.target.value)}
+                placeholder="Contoh: 18.5"
+              />
             </div>
           </div>
+          <div className="field">
+            <label htmlFor="m-canopy" className="field-label">
+              Lebar Tajuk (m)
+            </label>
+            <input
+              id="m-canopy"
+              type="number"
+              step="0.01"
+              min="0"
+              className="field-input"
+              value={canopyM}
+              onChange={(e) => setCanopyM(e.target.value)}
+              placeholder="Contoh: 3.2"
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="m-notes" className="field-label">
+              Catatan (Opsional)
+            </label>
+            <input
+              id="m-notes"
+              type="text"
+              className="field-input"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+          </div>
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={savingMeasure}
+              onClick={() => setShowMeasure(false)}
+            >
+              Batal
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={savingMeasure}>
+              {savingMeasure ? 'Menyimpan…' : 'Simpan pengukuran'}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      <ModalDialog
+        open={showEdit && Boolean(tree)}
+        titleId="edit-tree-title"
+        onClose={() => setShowEdit(false)}
+        busy={savingEdit}
+        wide
+      >
+        <h2 id="edit-tree-title">Edit Pohon</h2>
+        {editError && (
+          <div className="alert-box alert-box--error" role="alert">
+            <span className="alert-icon" aria-hidden="true">!</span>
+            <span>{editError}</span>
+          </div>
+        )}
+        {willAffectCode && (
+          <div className="alert-box alert-box--info" role="status">
+            <span className="alert-icon" aria-hidden="true">i</span>
+            <span>
+              Perubahan kebun atau varietas akan memperbarui Kode Pohon secara otomatis dan tercatat
+              di audit log.
+            </span>
+          </div>
+        )}
+        <form onSubmit={handleSaveEdit} className="auth-form">
+          <div className="field">
+            <label htmlFor="et-garden" className="field-label">
+              Kebun
+            </label>
+            <select
+              id="et-garden"
+              className="field-input"
+              value={editGardenId}
+              onChange={(e) => setEditGardenId(e.target.value)}
+            >
+              {gardens.length === 0 && tree?.garden && (
+                <option value={tree.garden_id}>{tree.garden.name}</option>
+              )}
+              {gardens.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="form-grid-2">
+            <div className="field">
+              <label htmlFor="et-variety" className="field-label">
+                Varietas
+              </label>
+              <select
+                id="et-variety"
+                className="field-input"
+                value={editVarietyId}
+                onChange={(e) => setEditVarietyId(e.target.value)}
+              >
+                <option value="">-- Belum dipilih --</option>
+                {varieties.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
+                    {v.code ? ` (${v.code})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="et-status" className="field-label">
+                Status Kondisi
+              </label>
+              <select
+                id="et-status"
+                className="field-input"
+                value={editStatus}
+                onChange={(e) => setEditStatus(e.target.value)}
+              >
+                {TREE_STATUS_OPTIONS.map((s) => (
+                  <option key={s.value} value={s.value}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="form-grid-2">
+            <div className="field">
+              <label htmlFor="et-name" className="field-label">
+                Nama / Label Pohon
+              </label>
+              <input
+                id="et-name"
+                type="text"
+                className="field-input"
+                value={editTreeName}
+                onChange={(e) => setEditTreeName(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="et-planted" className="field-label">
+                Tanggal Tanam
+              </label>
+              <input
+                id="et-planted"
+                type="date"
+                className="field-input"
+                value={editPlantedAt}
+                onChange={(e) => setEditPlantedAt(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="field">
+            <label htmlFor="et-notes" className="field-label">
+              Catatan (Opsional)
+            </label>
+            <input
+              id="et-notes"
+              type="text"
+              className="field-input"
+              value={editNotes}
+              onChange={(e) => setEditNotes(e.target.value)}
+            />
+          </div>
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={savingEdit}
+              onClick={() => setShowEdit(false)}
+            >
+              Batal
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={savingEdit}>
+              {savingEdit ? 'Menyimpan…' : 'Simpan perubahan'}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      <ModalDialog
+        open={showDelete && Boolean(tree)}
+        titleId="del-tree-title"
+        onClose={() => setShowDelete(false)}
+        busy={deleting}
+      >
+        <h2 id="del-tree-title">Pindahkan Pohon ke Data Terhapus?</h2>
+        <p className="text-body text-secondary">
+          {measurements.length > 0 || timelineItems.length > 0
+            ? 'Pohon ini sudah memiliki riwayat pengukuran, aktivitas, atau panen sehingga penghapusan akan ditolak server demi menjaga histori. Gunakan tombol Edit untuk mengubah status kondisi pohon (mis. Mati / Dikeluarkan).'
+            : `Pohon "${tree?.tree_name || tree?.tree_code}" akan dipindahkan ke Data Terhapus. Data dapat dipulihkan oleh Super Admin sesuai kebijakan sistem.`}
+        </p>
+        <div className="modal-actions">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            autoFocus
+            disabled={deleting}
+            onClick={() => setShowDelete(false)}
+          >
+            Batal
+          </button>
+          {measurements.length > 0 || timelineItems.length > 0 ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                setShowDelete(false);
+                openEditModal();
+              }}
+            >
+              Ubah Status Pohon
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={deleting}
+              onClick={() => void handleDeleteTree()}
+            >
+              {deleting ? 'Memindahkan…' : 'Hapus'}
+            </button>
+          )}
         </div>
-      )}
+      </ModalDialog>
     </AdminLayout>
   );
 }

@@ -10,7 +10,6 @@
 - [`PRD_KEBUN_DAN_WILAYAH.md`](./PRD_KEBUN_DAN_WILAYAH.md) — PRD fitur `DRAFT` untuk onboarding owner, daftar/detail “Kebun Saya”, pencarian, pengelolaan kebun, dan scoping akses. Usulan ini belum menggantikan PRD dasar dan membutuhkan review dampak sebelum implementasi.
 - [`PRD_WEB_SIDEBAR_DASHBOARD_REDESIGN.md`](./PRD_WEB_SIDEBAR_DASHBOARD_REDESIGN.md) — PRD `DRAFT` untuk perubahan struktur sidebar web dan susunan dashboard, tanpa mengubah aturan permission atau sumber data.
 - [`PRD_TERRITORY_GARDEN_DARKMODE_UPDATE.md`](./PRD_TERRITORY_GARDEN_DARKMODE_UPDATE.md) — PRD `DRAFT` untuk pilihan administratif Banyumas, detail Desa/Blok/Kebun, soft delete dan restore, generator kode, serta pembaruan warna dark mode.
-- [`PRD_WEB_UI_NAVIGATION_AND_MINOR_IMPROVEMENTS.md`](./PRD_WEB_UI_NAVIGATION_AND_MINOR_IMPROVEMENTS.md) — PRD `DRAFT` untuk posisi aksi tambah, stabilitas sidebar, pengurangan menu redundan, kode varietas/pohon, aktivitas, panen, dan konsolidasi Role & Permission.
 
 ## Sumber Bukti Utama
 

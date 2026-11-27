@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { apiClient, ApiError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { AdminLayout } from '../components/AdminLayout';
+import { ModalDialog } from '../components/ModalDialog';
+import { ROUTES } from '../router';
 import type {
   GardenItem,
   HarvestRecordItem,
@@ -12,19 +14,29 @@ import type {
 } from '../types/api';
 import { formatDateId, formatDecimalId, formatNumberId } from '../utils/format';
 
+export type HarvestModuleView = 'seasons' | 'sessions';
+type SessionInternalSection = 'sessions' | 'reports';
+
 interface HarvestPageProps {
+  fixedView?: HarvestModuleView;
   searchQuery?: string;
   onNavigate: (path: string) => void;
 }
 
-type HarvestTab = 'sessions' | 'seasons' | 'reports';
-
-function parseHarvestTab(searchQuery?: string): HarvestTab {
+function resolveHarvestModuleView(
+  fixedView?: HarvestModuleView,
+  searchQuery?: string,
+): HarvestModuleView {
+  if (fixedView) return fixedView;
   const params = new URLSearchParams(searchQuery ?? '');
-  const t = params.get('tab');
-  if (t === 'seasons') return 'seasons';
-  if (t === 'reports') return 'reports';
+  if (params.get('tab') === 'seasons') return 'seasons';
   return 'sessions';
+}
+
+function resolveSessionSection(searchQuery?: string): SessionInternalSection {
+  const params = new URLSearchParams(searchQuery ?? '');
+  const s = params.get('section') || params.get('tab');
+  return s === 'reports' ? 'reports' : 'sessions';
 }
 
 const GROUP_BY_OPTIONS = [
@@ -37,21 +49,30 @@ const GROUP_BY_OPTIONS = [
   { value: 'tree', label: 'Per Pohon' },
 ];
 
-export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
+export function HarvestPage({ fixedView, searchQuery, onNavigate }: HarvestPageProps) {
   const { roles, permissions } = useAuth();
-  const canManage = roles.includes('super_admin') || permissions.includes('harvest.manage');
+  const isSuperAdmin = roles.includes('super_admin');
+  const canManage = isSuperAdmin || permissions.includes('harvest.manage');
   const canRecord =
-    roles.includes('super_admin') ||
+    isSuperAdmin ||
     permissions.includes('harvest.record') ||
     permissions.includes('harvest.manage');
-  const canExport = roles.includes('super_admin') || permissions.includes('reports.export');
+  const canViewReports =
+    isSuperAdmin || permissions.includes('reports.view') || permissions.includes('harvest.view');
+  const canExport = isSuperAdmin || permissions.includes('reports.export');
 
-  const [tab, setTab] = useState<HarvestTab>(() => parseHarvestTab(searchQuery));
+  const moduleView = resolveHarvestModuleView(fixedView, searchQuery);
+  const [section, setSection] = useState<SessionInternalSection>(() =>
+    resolveSessionSection(searchQuery),
+  );
   const [selectedSessionFilterId, setSelectedSessionFilterId] = useState('');
 
   useEffect(() => {
-    setTab(parseHarvestTab(searchQuery));
-  }, [searchQuery]);
+    if (moduleView === 'sessions') {
+      setSection(resolveSessionSection(searchQuery));
+    }
+  }, [moduleView, searchQuery]);
+
   const [gardens, setGardens] = useState<GardenItem[]>([]);
   const [trees, setTrees] = useState<TreeItem[]>([]);
   const [seasons, setSeasons] = useState<HarvestSeasonItem[]>([]);
@@ -59,11 +80,13 @@ export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
   const [records, setRecords] = useState<HarvestRecordItem[]>([]);
   const [summary, setSummary] = useState<HarvestSummaryPayload | null>(null);
 
-  // Report filters
+  // Shared scope filters preserved across Sesi & Hasil Panen <-> Laporan & Ekspor (PRD §4.3 & Design Spec §8)
   const [groupBy, setGroupBy] = useState('garden');
   const [filterGardenId, setFilterGardenId] = useState('');
+  const [filterSeasonId, setFilterSeasonId] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [seasonSearch, setSeasonSearch] = useState('');
 
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
@@ -121,14 +144,38 @@ export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
       setLoading(true);
       setError(null);
       try {
-        if (tab === 'seasons') {
-          const res = await apiClient.harvestSeasons({ garden_id: filterGardenId || undefined, per_page: 30 }, signal);
+        if (moduleView === 'seasons') {
+          const res = await apiClient.harvestSeasons(
+            {
+              garden_id: filterGardenId || undefined,
+              search: seasonSearch.trim() || undefined,
+              per_page: 30,
+            },
+            signal,
+          );
           if (!signal?.aborted) setSeasons(res?.items ?? []);
-        } else if (tab === 'sessions') {
-          // Sesi Panen sekaligus memuat Data Hasil Panen dalam konteks yang sama (PRD §5.1, §5.3, §9.4)
+        } else if (section === 'sessions') {
           const [sesRes, recRes] = await Promise.all([
-            apiClient.harvestSessions({ garden_id: filterGardenId || undefined, per_page: 30 }, signal),
-            apiClient.harvestRecords({ garden_id: filterGardenId || undefined, per_page: 50 }, signal),
+            apiClient.harvestSessions(
+              {
+                garden_id: filterGardenId || undefined,
+                season_id: filterSeasonId || undefined,
+                from_date: fromDate || undefined,
+                to_date: toDate || undefined,
+                per_page: 30,
+              },
+              signal,
+            ),
+            apiClient.harvestRecords(
+              {
+                garden_id: filterGardenId || undefined,
+                session_id: selectedSessionFilterId || undefined,
+                from_date: fromDate || undefined,
+                to_date: toDate || undefined,
+                per_page: 50,
+              },
+              signal,
+            ),
           ]);
           if (!signal?.aborted) {
             setSessions(sesRes?.items ?? []);
@@ -139,6 +186,8 @@ export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
             {
               group_by: groupBy,
               garden_id: filterGardenId || undefined,
+              season_id: filterSeasonId || undefined,
+              session_id: selectedSessionFilterId || undefined,
               from_date: fromDate || undefined,
               to_date: toDate || undefined,
             },
@@ -155,7 +204,17 @@ export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [tab, groupBy, filterGardenId, fromDate, toDate],
+    [
+      moduleView,
+      section,
+      groupBy,
+      filterGardenId,
+      filterSeasonId,
+      selectedSessionFilterId,
+      fromDate,
+      toDate,
+      seasonSearch,
+    ],
   );
 
   useEffect(() => {
@@ -164,7 +223,6 @@ export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
     return () => controller.abort();
   }, [loadData]);
 
-  // Contextual tree filtering: chosen session limits trees to the session's garden (PRODUCT_DESIGN_SPEC §1.6 & §8)
   const selectedSessionObj = useMemo(
     () => sessions.find((s) => s.id === recSessionId) ?? null,
     [sessions, recSessionId],
@@ -174,6 +232,11 @@ export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
     if (!selectedSessionObj) return trees;
     return trees.filter((t) => t.garden_id === selectedSessionObj.garden_id);
   }, [trees, selectedSessionObj]);
+
+  const filteredSeasonOptions = useMemo(
+    () => (filterGardenId ? seasons.filter((s) => s.garden_id === filterGardenId) : seasons),
+    [seasons, filterGardenId],
+  );
 
   async function handleCreateSeason(e: FormEvent) {
     e.preventDefault();
@@ -261,7 +324,11 @@ export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
       const sumWeight = parsedGrades.reduce((s, g) => s + g.weight_kg, 0);
       if (sumFruits !== totalFruitsNum || Math.abs(sumWeight - totalWeightNum) > 0.05) {
         setFormError(
-          `Total rincian grade (${sumFruits} buah, ${formatDecimalId(sumWeight)} kg) harus cocok dengan jumlah total (${totalFruitsNum} buah, ${formatDecimalId(totalWeightNum)} kg).`,
+          `Total rincian grade (${sumFruits} buah, ${formatDecimalId(
+            sumWeight,
+          )} kg) harus cocok dengan jumlah total (${totalFruitsNum} buah, ${formatDecimalId(
+            totalWeightNum,
+          )} kg).`,
         );
         return;
       }
@@ -297,6 +364,8 @@ export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
     try {
       const csv = await apiClient.exportHarvestCsv({
         garden_id: filterGardenId || undefined,
+        season_id: filterSeasonId || undefined,
+        session_id: selectedSessionFilterId || undefined,
         from_date: fromDate || undefined,
         to_date: toDate || undefined,
       });
@@ -325,90 +394,335 @@ export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
     average_weight_per_fruit_kg: 0,
   };
 
-  const visibleRecords = selectedSessionFilterId
-    ? records.filter((r) => r.session_id === selectedSessionFilterId || r.session?.id === selectedSessionFilterId)
-    : records;
+  // =========================================================================
+  // STANDALONE VIEW 1: MUSIM PANEN (FR-NAV-11 & Design Spec §8)
+  // No shortcuts/tabs to Sesi Panen, Hasil Panen, Laporan, or Ekspor!
+  // =========================================================================
+  if (moduleView === 'seasons') {
+    return (
+      <AdminLayout
+        activePage="harvest-seasons"
+        breadcrumbTitle="Musim Panen"
+        onNavigate={onNavigate}
+      >
+        <section className="card">
+          <div className="page-header-row">
+            <div>
+              <h1 className="page-title">Musim Panen</h1>
+              <p className="text-body text-secondary">
+                Kelola periode musim panen yang direncanakan, aktif, dan selesai untuk setiap kebun.
+              </p>
+            </div>
+            <div className="page-header-actions">
+              <select
+                aria-label="Filter kebun musim panen"
+                className="field-input filter-select"
+                value={filterGardenId}
+                onChange={(e) => setFilterGardenId(e.target.value)}
+              >
+                <option value="">Semua Kebun</option>
+                {gardens.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="search"
+                aria-label="Cari musim panen"
+                className="field-input search-input"
+                value={seasonSearch}
+                onChange={(e) => setSeasonSearch(e.target.value)}
+                placeholder="Cari nama musim…"
+              />
+              {canManage && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setFormError(null);
+                    setSeasonGardenId(
+                      filterGardenId || (gardens.length === 1 ? gardens[0].id : ''),
+                    );
+                    setShowSeasonModal(true);
+                  }}
+                >
+                  Buat Musim Panen
+                </button>
+              )}
+            </div>
+          </div>
 
-  return (
-    <AdminLayout
-      activePage={tab === 'seasons' ? 'harvest-seasons' : 'harvest-sessions'}
-      breadcrumbTitle={tab === 'seasons' ? 'Musim Panen' : tab === 'reports' ? 'Laporan Panen' : 'Sesi Panen'}
-      onNavigate={onNavigate}
-      topbarActions={
-        <div className="row-actions">
-          {tab === 'sessions' && canRecord && (
-            <>
+          {feedback && (
+            <div className="alert-box alert-box--info" role="status" style={{ marginTop: 16 }}>
+              <span className="alert-icon" aria-hidden="true">✓</span>
+              <span>{feedback}</span>
+            </div>
+          )}
+          {error && (
+            <div className="alert-box alert-box--error" role="alert" style={{ marginTop: 16 }}>
+              <span className="alert-icon" aria-hidden="true">!</span>
+              <span>{error}</span>
+            </div>
+          )}
+
+          {loading ? (
+            <p className="text-body text-secondary" style={{ marginTop: 20 }}>
+              Memuat daftar musim panen…
+            </p>
+          ) : seasons.length === 0 ? (
+            <div className="empty-state" style={{ marginTop: 20 }}>
+              <strong>Belum ada data musim panen untuk ditampilkan.</strong>
+              <p>Buat musim panen baru pada kebun yang dikelola sesuai periode musim berjalan.</p>
+            </div>
+          ) : (
+            <div
+              className="table-wrap"
+              tabIndex={0}
+              role="region"
+              aria-label="Daftar musim panen"
+              style={{ marginTop: 20 }}
+            >
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Nama Musim</th>
+                    <th scope="col">Kebun</th>
+                    <th scope="col">Periode</th>
+                    <th scope="col">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {seasons.map((s) => (
+                    <tr key={s.id}>
+                      <td>
+                        <strong>{s.name}</strong>
+                      </td>
+                      <td>{s.garden?.name ?? '—'}</td>
+                      <td>
+                        {s.start_date ? formatDateId(s.start_date) : '—'} —{' '}
+                        {s.end_date ? formatDateId(s.end_date) : 'Berjalan'}
+                      </td>
+                      <td>
+                        <span
+                          className={
+                            s.status === 'active'
+                              ? 'status-badge status-badge--success'
+                              : s.status === 'planned'
+                                ? 'status-badge status-badge--info'
+                                : 'status-badge'
+                          }
+                        >
+                          <span aria-hidden="true">
+                            {s.status === 'active' ? '✓' : s.status === 'planned' ? '●' : '○'}
+                          </span>
+                          <span>
+                            {s.status === 'active'
+                              ? 'Aktif'
+                              : s.status === 'planned'
+                                ? 'Direncanakan'
+                                : 'Selesai'}
+                          </span>
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <ModalDialog
+          open={showSeasonModal}
+          titleId="sea-title"
+          onClose={() => setShowSeasonModal(false)}
+          busy={saving}
+          wide
+        >
+          <h2 id="sea-title">Buat Musim Panen</h2>
+          {formError && (
+            <div className="alert-box alert-box--error" role="alert">
+              <span className="alert-icon" aria-hidden="true">!</span>
+              <span>{formError}</span>
+            </div>
+          )}
+          <form onSubmit={handleCreateSeason} className="auth-form">
+            <div className="field">
+              <label htmlFor="hs-garden" className="field-label">
+                Kebun
+              </label>
+              <select
+                id="hs-garden"
+                className="field-input"
+                value={seasonGardenId}
+                onChange={(e) => setSeasonGardenId(e.target.value)}
+              >
+                <option value="">-- Pilih kebun --</option>
+                {gardens.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="hs-name" className="field-label">
+                Nama Musim Panen
+              </label>
+              <input
+                id="hs-name"
+                type="text"
+                className="field-input"
+                value={seasonName}
+                onChange={(e) => setSeasonName(e.target.value)}
+                placeholder="Contoh: Musim Panen Raya 2026"
+              />
+            </div>
+            <div className="form-grid-2">
+              <div className="field">
+                <label htmlFor="hs-start" className="field-label">
+                  Tanggal Mulai
+                </label>
+                <input
+                  id="hs-start"
+                  type="date"
+                  className="field-input"
+                  value={seasonStart}
+                  onChange={(e) => setSeasonStart(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="hs-end" className="field-label">
+                  Tanggal Selesai (Opsional)
+                </label>
+                <input
+                  id="hs-end"
+                  type="date"
+                  className="field-input"
+                  value={seasonEnd}
+                  onChange={(e) => setSeasonEnd(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="field">
+              <label htmlFor="hs-status" className="field-label">
+                Status Musim
+              </label>
+              <select
+                id="hs-status"
+                className="field-input"
+                value={seasonStatus}
+                onChange={(e) => setSeasonStatus(e.target.value)}
+              >
+                <option value="planned">Direncanakan</option>
+                <option value="active">Aktif</option>
+                <option value="completed">Selesai</option>
+              </select>
+            </div>
+            <div className="modal-actions">
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => {
-                  setFormError(null);
-                  setSessionSeasonId(seasons.length === 1 ? seasons[0].id : sessionSeasonId);
-                  setShowSessionModal(true);
-                }}
+                disabled={saving}
+                onClick={() => setShowSeasonModal(false)}
               >
-                Buat sesi panen
+                Batal
               </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  setFormError(null);
-                  setRecSessionId(
-                    selectedSessionFilterId || (sessions.length === 1 ? sessions[0].id : recSessionId),
-                  );
-                  setShowRecordModal(true);
-                }}
-              >
-                Catat hasil panen
+              <button type="submit" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Menyimpan…' : 'Simpan musim'}
               </button>
-            </>
-          )}
-          {tab === 'seasons' && canManage && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                setFormError(null);
-                setSeasonGardenId(gardens.length === 1 ? gardens[0].id : filterGardenId);
-                setShowSeasonModal(true);
-              }}
-            >
-              Buat musim panen
-            </button>
-          )}
-          {tab === 'reports' && canExport && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={exporting}
-              onClick={() => void handleExportCsv()}
-            >
-              {exporting ? 'Menyiapkan CSV…' : 'Ekspor CSV'}
-            </button>
-          )}
-        </div>
-      }
+            </div>
+          </form>
+        </ModalDialog>
+      </AdminLayout>
+    );
+  }
+
+  // =========================================================================
+  // UNIFIED VIEW 2: SESI PANEN (FR-NAV-12 & Design Spec §8)
+  // Contains two internal sections: "Sesi & Hasil Panen" and "Laporan & Ekspor"
+  // preserving filters across both sections!
+  // =========================================================================
+  return (
+    <AdminLayout
+      activePage="harvest-sessions"
+      breadcrumbTitle="Sesi Panen"
+      onNavigate={onNavigate}
     >
       <section className="card">
         <div className="page-header-row">
           <div>
-            <h1 className="page-title">
-              {tab === 'seasons' ? 'Musim Panen' : tab === 'reports' ? 'Laporan Produktivitas Panen' : 'Sesi Panen & Data Hasil Panen'}
-            </h1>
+            <h1 className="page-title">Sesi Panen</h1>
             <p className="text-body text-secondary">
-              {tab === 'seasons'
-                ? 'Kelola periode musim panen aktif dan terencana untuk setiap kebun.'
-                : 'Kelola sesi panen kebun sekaligus rincian data hasil panen per pohon dalam satu konteks.'}
+              Kelola sesi dan hasil panen per pohon sekaligus laporan produktivitas serta ekspor
+              dalam satu modul.
             </p>
           </div>
-          <div className="toolbar-controls">
+
+          {/* Contextual section actions: Buat Sesi ONLY in Sesi & Hasil; Ekspor ONLY in Laporan & Ekspor */}
+          <div className="page-header-actions">
+            {section === 'sessions' && canRecord && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    setFormError(null);
+                    setSessionSeasonId(
+                      filterSeasonId ||
+                        (filteredSeasonOptions.length === 1
+                          ? filteredSeasonOptions[0].id
+                          : sessionSeasonId),
+                    );
+                    setShowSessionModal(true);
+                  }}
+                >
+                  Buat Sesi
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setFormError(null);
+                    setRecSessionId(
+                      selectedSessionFilterId ||
+                        (sessions.length === 1 ? sessions[0].id : recSessionId),
+                    );
+                    setShowRecordModal(true);
+                  }}
+                >
+                  Catat Hasil Panen
+                </button>
+              </>
+            )}
+
+            {section === 'reports' && canExport && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={exporting}
+                onClick={() => void handleExportCsv()}
+              >
+                {exporting ? 'Menyiapkan CSV…' : 'Ekspor CSV'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Shared filters retained across Sesi & Hasil Panen <-> Laporan & Ekspor */}
+        <div className="filter-panel" aria-label="Filter cakupan sesi dan laporan panen">
+          <div className="field">
+            <label htmlFor="hsf-garden" className="field-label">
+              Kebun
+            </label>
             <select
-              aria-label="Filter kebun"
-              className="field-input filter-select"
+              id="hsf-garden"
+              className="field-input"
               value={filterGardenId}
               onChange={(e) => {
                 setFilterGardenId(e.target.value);
+                setFilterSeasonId('');
                 setSelectedSessionFilterId('');
               }}
             >
@@ -420,36 +734,102 @@ export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
               ))}
             </select>
           </div>
+
+          <div className="field">
+            <label htmlFor="hsf-season" className="field-label">
+              Musim Panen
+            </label>
+            <select
+              id="hsf-season"
+              className="field-input"
+              value={filterSeasonId}
+              onChange={(e) => {
+                setFilterSeasonId(e.target.value);
+                setSelectedSessionFilterId('');
+              }}
+            >
+              <option value="">Semua Musim</option>
+              {filteredSeasonOptions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="field">
+            <label htmlFor="hsf-from" className="field-label">
+              Dari Tanggal
+            </label>
+            <input
+              id="hsf-from"
+              type="date"
+              className="field-input"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="hsf-to" className="field-label">
+              Sampai Tanggal
+            </label>
+            <input
+              id="hsf-to"
+              type="date"
+              className="field-input"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+            />
+          </div>
         </div>
 
-        <div className="tab-strip" role="tablist" aria-label="Bagian panen">
+        {(filterGardenId || filterSeasonId || selectedSessionFilterId || fromDate || toDate) && (
+          <div className="active-chips-row">
+            <button
+              type="button"
+              className="text-link-btn"
+              onClick={() => {
+                setFilterGardenId('');
+                setFilterSeasonId('');
+                setSelectedSessionFilterId('');
+                setFromDate('');
+                setToDate('');
+              }}
+            >
+              Reset filter panen
+            </button>
+          </div>
+        )}
+
+        {/* Explicit 2-section internal tabs per Design Spec §8 */}
+        <div className="tab-strip" role="tablist" aria-label="Bagian modul Sesi Panen">
           <button
             type="button"
             role="tab"
-            aria-selected={tab === 'sessions'}
-            className={tab === 'sessions' ? 'tab-btn is-active' : 'tab-btn'}
-            onClick={() => onNavigate('/harvest?tab=sessions')}
+            aria-selected={section === 'sessions'}
+            className={section === 'sessions' ? 'tab-btn is-active' : 'tab-btn'}
+            onClick={() => {
+              setSection('sessions');
+              onNavigate(`${ROUTES.harvestSessions}?section=sessions`);
+            }}
           >
             Sesi &amp; Hasil Panen
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'seasons'}
-            className={tab === 'seasons' ? 'tab-btn is-active' : 'tab-btn'}
-            onClick={() => onNavigate('/harvest?tab=seasons')}
-          >
-            Musim Panen
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'reports'}
-            className={tab === 'reports' ? 'tab-btn is-active' : 'tab-btn'}
-            onClick={() => onNavigate('/harvest?tab=reports')}
-          >
-            Laporan &amp; Ekspor
-          </button>
+          {canViewReports && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={section === 'reports'}
+              className={section === 'reports' ? 'tab-btn is-active' : 'tab-btn'}
+              onClick={() => {
+                setSection('reports');
+                onNavigate(`${ROUTES.harvestSessions}?section=reports`);
+              }}
+            >
+              Laporan &amp; Ekspor
+            </button>
+          )}
         </div>
 
         {feedback && (
@@ -467,58 +847,9 @@ export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
 
         {loading ? (
           <p className="text-body text-secondary" style={{ marginTop: 20 }}>
-            Memuat data panen…
+            Memuat data sesi panen…
           </p>
-        ) : tab === 'seasons' ? (
-          seasons.length === 0 ? (
-            <div className="empty-state" style={{ marginTop: 20 }}>
-              <strong>Belum ada musim panen</strong>
-              <p>Buat musim panen terlebih dahulu untuk mengelompokkan sesi panen kebun.</p>
-            </div>
-          ) : (
-            <div className="table-wrap" style={{ marginTop: 20 }}>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Nama Musim</th>
-                    <th>Kebun</th>
-                    <th>Periode</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {seasons.map((s) => (
-                    <tr key={s.id}>
-                      <td><strong>{s.name}</strong></td>
-                      <td>{s.garden?.name ?? '-'}</td>
-                      <td>
-                        {s.start_date ? formatDateId(s.start_date) : '-'} —{' '}
-                        {s.end_date ? formatDateId(s.end_date) : 'Berjalan'}
-                      </td>
-                      <td>
-                        <span
-                          className={
-                            s.status === 'active'
-                              ? 'status-badge status-badge--success'
-                              : 'status-badge'
-                          }
-                        >
-                          <span>
-                            {s.status === 'active'
-                              ? 'Aktif'
-                              : s.status === 'planned'
-                                ? 'Direncanakan'
-                                : 'Selesai'}
-                          </span>
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )
-        ) : tab === 'sessions' ? (
+        ) : section === 'sessions' ? (
           <div style={{ marginTop: 20, display: 'grid', gap: 28 }}>
             <div>
               <h2 className="panel-heading">Daftar Sesi Panen</h2>
@@ -527,19 +858,24 @@ export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
               </p>
               {sessions.length === 0 ? (
                 <div className="empty-state">
-                  <strong>Belum ada sesi panen</strong>
-                  <p>Tambahkan sesi panen pada musim aktif sebelum mencatat hasil tiap pohon.</p>
+                  <strong>Belum ada sesi panen pada filter ini</strong>
+                  <p>Tekan Buat Sesi untuk membuat sesi panen pada musim yang aktif.</p>
                 </div>
               ) : (
-                <div className="table-wrap">
+                <div
+                  className="table-wrap"
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Daftar sesi panen"
+                >
                   <table className="data-table">
                     <thead>
                       <tr>
-                        <th>Tanggal Sesi</th>
-                        <th>Nama Sesi</th>
-                        <th>Kebun &amp; Musim</th>
-                        <th>Ringkasan Hasil</th>
-                        <th>Aksi</th>
+                        <th scope="col">Tanggal Sesi</th>
+                        <th scope="col">Nama Sesi</th>
+                        <th scope="col">Kebun &amp; Musim</th>
+                        <th scope="col">Ringkasan Hasil</th>
+                        <th scope="col">Aksi</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -552,12 +888,14 @@ export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
                               <strong>{s.session_name || 'Sesi Panen'}</strong>
                             </td>
                             <td>
-                              <div>{s.garden?.name ?? '-'}</div>
-                              <div className="text-sm text-secondary">{s.season?.name ?? '-'}</div>
+                              <div>{s.garden?.name ?? '—'}</div>
+                              <div className="text-sm text-secondary">{s.season?.name ?? '—'}</div>
                             </td>
                             <td>
                               {s.total_weight_kg != null
-                                ? `${formatDecimalId(s.total_weight_kg)} kg (${formatNumberId(s.total_fruits ?? 0)} buah)`
+                                ? `${formatDecimalId(s.total_weight_kg)} kg (${formatNumberId(
+                                    s.total_fruits ?? 0,
+                                  )} buah)`
                                 : `${formatNumberId(s.records_count ?? 0)} catatan`}
                             </td>
                             <td>
@@ -590,8 +928,12 @@ export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
                   <h2 className="panel-heading">Data Hasil Panen</h2>
                   <p className="panel-sub" style={{ marginBottom: 0 }}>
                     {selectedSessionFilterId
-                      ? `Menampilkan hasil panen pada sesi terpilih (${formatNumberId(visibleRecords.length)} pohon).`
-                      : `Menampilkan seluruh catatan hasil panen per pohon (${formatNumberId(visibleRecords.length)} catatan).`}
+                      ? `Menampilkan hasil panen pada sesi terpilih (${formatNumberId(
+                          records.length,
+                        )} pohon).`
+                      : `Menampilkan catatan hasil panen per pohon sesuai filter (${formatNumberId(
+                          records.length,
+                        )} catatan).`}
                   </p>
                 </div>
                 {selectedSessionFilterId && (
@@ -605,41 +947,46 @@ export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
                 )}
               </div>
 
-              {visibleRecords.length === 0 ? (
+              {records.length === 0 ? (
                 <div className="empty-state">
                   <strong>Belum ada catatan hasil panen</strong>
                   <p>
-                    Tekan Catat hasil panen untuk menyimpan jumlah buah dan berat panen per pohon
+                    Tekan Catat Hasil Panen untuk menyimpan jumlah buah dan berat panen per pohon
                     pada sesi yang sesuai.
                   </p>
                 </div>
               ) : (
-                <div className="table-wrap">
+                <div
+                  className="table-wrap"
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Data hasil panen per pohon"
+                >
                   <table className="data-table">
                     <thead>
                       <tr>
-                        <th>Tanggal</th>
-                        <th>Pohon</th>
-                        <th>Kebun</th>
-                        <th>Jumlah Buah</th>
-                        <th>Total Berat (kg)</th>
-                        <th>Rata-rata</th>
-                        <th>Catatan</th>
+                        <th scope="col">Tanggal</th>
+                        <th scope="col">Pohon</th>
+                        <th scope="col">Kebun</th>
+                        <th scope="col">Jumlah Buah</th>
+                        <th scope="col">Total Berat (kg)</th>
+                        <th scope="col">Rata-rata</th>
+                        <th scope="col">Catatan</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {visibleRecords.map((r) => (
+                      {records.map((r) => (
                         <tr key={r.id}>
                           <td>
-                            {r.session?.harvest_date ? formatDateId(r.session.harvest_date) : '-'}
+                            {r.session?.harvest_date ? formatDateId(r.session.harvest_date) : '—'}
                           </td>
                           <td>
-                            <strong>{r.tree?.tree_name || r.tree?.tree_code || '-'}</strong>
+                            <strong>{r.tree?.tree_name || r.tree?.tree_code || '—'}</strong>
                             {r.tree?.variety_name && (
                               <div className="text-sm text-secondary">{r.tree.variety_name}</div>
                             )}
                           </td>
-                          <td>{r.garden?.name ?? '-'}</td>
+                          <td>{r.garden?.name ?? '—'}</td>
                           <td>{formatNumberId(r.fruit_count)} buah</td>
                           <td>
                             <strong>{formatDecimalId(r.total_weight_kg)} kg</strong>
@@ -647,9 +994,9 @@ export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
                           <td>
                             {r.average_weight_per_fruit_kg
                               ? `${formatDecimalId(r.average_weight_per_fruit_kg)} kg/buah`
-                              : '-'}
+                              : '—'}
                           </td>
-                          <td>{r.notes || '-'}</td>
+                          <td>{r.notes || '—'}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -660,9 +1007,26 @@ export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
           </div>
         ) : (
           <div style={{ marginTop: 20, display: 'grid', gap: 18 }}>
-            <div className="filter-panel" style={{ marginTop: 0 }}>
-              <div className="field">
-                <label htmlFor="hr-group" className="field-label">Kelompokkan Menurut</label>
+            <div className="page-header-row">
+              <div>
+                <h2 className="panel-heading">Laporan Produktivitas &amp; Ekspor</h2>
+                <p className="text-sm text-secondary" style={{ marginTop: 4 }}>
+                  Cakupan aktif:{' '}
+                  <strong>
+                    {filterGardenId
+                      ? gardens.find((g) => g.id === filterGardenId)?.name || 'Kebun dipilih'
+                      : 'Semua kebun dalam cakupan akses'}
+                  </strong>
+                  {fromDate || toDate
+                    ? ` • Periode ${fromDate || 'awal'} s/d ${toDate || 'kini'}`
+                    : ' • Seluruh periode tercatat'}{' '}
+                  • Satuan berat: <strong>kilogram (kg)</strong>
+                </p>
+              </div>
+              <div className="field" style={{ minWidth: 210 }}>
+                <label htmlFor="hr-group" className="field-label">
+                  Kelompokkan Menurut
+                </label>
                 <select
                   id="hr-group"
                   className="field-input"
@@ -676,83 +1040,78 @@ export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
                   ))}
                 </select>
               </div>
-              <div className="field">
-                <label htmlFor="hr-from" className="field-label">Dari Tanggal</label>
-                <input
-                  id="hr-from"
-                  type="date"
-                  className="field-input"
-                  value={fromDate}
-                  onChange={(e) => setFromDate(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="hr-to" className="field-label">Sampai Tanggal</label>
-                <input
-                  id="hr-to"
-                  type="date"
-                  className="field-input"
-                  value={toDate}
-                  onChange={(e) => setToDate(e.target.value)}
-                />
-              </div>
             </div>
 
-            {/* Active filter summary before export per PRODUCT_DESIGN_SPEC §8 */}
-            <p className="text-sm text-secondary" style={{ margin: 0 }}>
-              Filter aktif ekspor &amp; laporan:{' '}
-              <strong>
-                {filterGardenId
-                  ? gardens.find((g) => g.id === filterGardenId)?.name || 'Kebun dipilih'
-                  : 'Semua kebun dalam cakupan'}
-              </strong>
-              {fromDate || toDate ? ` • Periode ${fromDate || 'awal'} s/d ${toDate || 'kini'}` : ' • Seluruh periode'}
-            </p>
-
-            <div className="meta-grid">
-              <div className="meta-tile">
-                <span className="meta-tile-label">Total Catatan Panen</span>
-                <span className="meta-tile-value">{formatNumberId(reportTotals.total_records ?? 0)}</span>
+            <div className="summary-ledger-strip" aria-label="Ringkasan total laporan panen">
+              <div className="summary-ledger-cell">
+                <span className="summary-ledger-label">Catatan Panen</span>
+                <span className="summary-ledger-value">
+                  {formatNumberId(reportTotals.total_records ?? 0)}
+                </span>
               </div>
-              <div className="meta-tile">
-                <span className="meta-tile-label">Pohon Terpanen</span>
-                <span className="meta-tile-value">
+              <div className="summary-ledger-cell">
+                <span className="summary-ledger-label">Pohon Terpanen</span>
+                <span className="summary-ledger-value">
                   {formatNumberId(reportTotals.total_trees_harvested ?? 0)} pohon
                 </span>
               </div>
-              <div className="meta-tile">
-                <span className="meta-tile-label">Total Buah</span>
-                <span className="meta-tile-value">
+              <div className="summary-ledger-cell">
+                <span className="summary-ledger-label">Total Buah</span>
+                <span className="summary-ledger-value">
                   {formatNumberId(reportTotals.total_fruits ?? 0)} buah
                 </span>
               </div>
-              <div className="meta-tile">
-                <span className="meta-tile-label">Total Berat</span>
-                <span className="meta-tile-value">
+              <div className="summary-ledger-cell">
+                <span className="summary-ledger-label">Total Berat</span>
+                <span className="summary-ledger-value">
                   {formatDecimalId(reportTotals.total_weight_kg ?? 0)} kg
                 </span>
               </div>
             </div>
 
+            {(summary?.grade_breakdown ?? []).length > 0 && (
+              <div className="variety-pills" aria-label="Rincian grade laporan panen">
+                {(summary?.grade_breakdown ?? []).map((g) => (
+                  <span key={g.fruit_grade} className="status-badge status-badge--success">
+                    <span>
+                      {g.fruit_grade}: {formatNumberId(g.total_fruits)} buah (
+                      {formatDecimalId(g.total_weight_kg)} kg)
+                    </span>
+                  </span>
+                ))}
+              </div>
+            )}
+
             {summary?.breakdown && summary.breakdown.length > 0 ? (
-              <div className="table-wrap">
+              <div
+                className="table-wrap"
+                tabIndex={0}
+                role="region"
+                aria-label="Tabel rincian produktivitas panen"
+              >
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>{GROUP_BY_OPTIONS.find((g) => g.value === groupBy)?.label || 'Kelompok'}</th>
-                      <th>Pohon</th>
-                      <th>Jumlah Buah</th>
-                      <th>Total Berat (kg)</th>
-                      <th>Rata-rata / Buah</th>
+                      <th scope="col">
+                        {GROUP_BY_OPTIONS.find((g) => g.value === groupBy)?.label || 'Kelompok'}
+                      </th>
+                      <th scope="col">Pohon</th>
+                      <th scope="col">Jumlah Buah</th>
+                      <th scope="col">Total Berat (kg)</th>
+                      <th scope="col">Rata-rata / Buah</th>
                     </tr>
                   </thead>
                   <tbody>
                     {summary.breakdown.map((row, idx) => (
                       <tr key={row.id || idx}>
-                        <td><strong>{row.label}</strong></td>
+                        <td>
+                          <strong>{row.label}</strong>
+                        </td>
                         <td>{formatNumberId(row.total_trees)}</td>
                         <td>{formatNumberId(row.total_fruits)} buah</td>
-                        <td><strong>{formatDecimalId(row.total_weight_kg)} kg</strong></td>
+                        <td>
+                          <strong>{formatDecimalId(row.total_weight_kg)} kg</strong>
+                        </td>
                         <td>{formatDecimalId(row.average_weight_per_fruit_kg)} kg</td>
                       </tr>
                     ))}
@@ -762,346 +1121,304 @@ export function HarvestPage({ searchQuery, onNavigate }: HarvestPageProps) {
             ) : (
               <div className="empty-state">
                 <strong>Belum ada data laporan pada filter ini</strong>
-                <p>Sesuaikan filter tanggal/kebun atau catat hasil panen terlebih dahulu.</p>
+                <p>Sesuaikan filter tanggal/kebun atau catat hasil panen pada bagian Sesi &amp; Hasil Panen.</p>
               </div>
             )}
           </div>
         )}
       </section>
 
-      {/* Modal Buat Musim Panen */}
-      {showSeasonModal && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sea-title">
-          <div className="modal-card modal-card--wide">
-            <h2 id="sea-title">Buat Musim Panen</h2>
-            {formError && (
-              <div className="alert-box alert-box--error" role="alert">
-                <span className="alert-icon" aria-hidden="true">!</span>
-                <span>{formError}</span>
-              </div>
-            )}
-            <form onSubmit={handleCreateSeason} className="auth-form">
-              <div className="field">
-                <label htmlFor="hs-garden" className="field-label">Kebun</label>
-                <select
-                  id="hs-garden"
-                  className="field-input"
-                  value={seasonGardenId}
-                  onChange={(e) => setSeasonGardenId(e.target.value)}
-                >
-                  <option value="">-- Pilih kebun --</option>
-                  {gardens.map((g) => (
-                    <option key={g.id} value={g.id}>{g.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="hs-name" className="field-label">Nama Musim Panen</label>
-                <input
-                  id="hs-name"
-                  type="text"
-                  className="field-input"
-                  value={seasonName}
-                  onChange={(e) => setSeasonName(e.target.value)}
-                  placeholder="Contoh: Musim Panen Raya 2026"
-                />
-              </div>
-              <div className="form-grid-2">
-                <div className="field">
-                  <label htmlFor="hs-start" className="field-label">Tanggal Mulai</label>
-                  <input
-                    id="hs-start"
-                    type="date"
-                    className="field-input"
-                    value={seasonStart}
-                    onChange={(e) => setSeasonStart(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="hs-end" className="field-label">Tanggal Selesai (Opsional)</label>
-                  <input
-                    id="hs-end"
-                    type="date"
-                    className="field-input"
-                    value={seasonEnd}
-                    onChange={(e) => setSeasonEnd(e.target.value)}
-                  />
-                </div>
-              </div>
-              <div className="field">
-                <label htmlFor="hs-status" className="field-label">Status Musim</label>
-                <select
-                  id="hs-status"
-                  className="field-input"
-                  value={seasonStatus}
-                  onChange={(e) => setSeasonStatus(e.target.value)}
-                >
-                  <option value="planned">Direncanakan</option>
-                  <option value="active">Aktif</option>
-                  <option value="completed">Selesai</option>
-                </select>
-              </div>
-              <div className="modal-actions">
-                <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => setShowSeasonModal(false)}>
-                  Batal
-                </button>
-                <button type="submit" className="btn btn-primary" disabled={saving}>
-                  {saving ? 'Menyimpan…' : 'Simpan musim'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
       {/* Modal Buat Sesi Panen */}
-      {showSessionModal && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ses-title">
-          <div className="modal-card modal-card--wide">
-            <h2 id="ses-title">Buat Sesi Panen</h2>
-            {formError && (
-              <div className="alert-box alert-box--error" role="alert">
-                <span className="alert-icon" aria-hidden="true">!</span>
-                <span>{formError}</span>
-              </div>
-            )}
-            <form onSubmit={handleCreateSession} className="auth-form">
-              <div className="field">
-                <label htmlFor="hse-season" className="field-label">Musim Panen</label>
-                <select
-                  id="hse-season"
-                  className="field-input"
-                  value={sessionSeasonId}
-                  onChange={(e) => setSessionSeasonId(e.target.value)}
-                >
-                  <option value="">-- Pilih musim panen --</option>
-                  {seasons.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} {s.garden?.name ? `— ${s.garden.name}` : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="form-grid-2">
-                <div className="field">
-                  <label htmlFor="hse-date" className="field-label">Tanggal Panen</label>
-                  <input
-                    id="hse-date"
-                    type="date"
-                    className="field-input"
-                    value={sessionDate}
-                    onChange={(e) => setSessionDate(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="hse-name" className="field-label">Nama Sesi (Opsional)</label>
-                  <input
-                    id="hse-name"
-                    type="text"
-                    className="field-input"
-                    value={sessionName}
-                    onChange={(e) => setSessionName(e.target.value)}
-                    placeholder="Contoh: Petik Pagi Tahap 1"
-                  />
-                </div>
-              </div>
-              <div className="field">
-                <label htmlFor="hse-notes" className="field-label">Catatan (Opsional)</label>
-                <input
-                  id="hse-notes"
-                  type="text"
-                  className="field-input"
-                  value={sessionNotes}
-                  onChange={(e) => setSessionNotes(e.target.value)}
-                />
-              </div>
-              <div className="modal-actions">
-                <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => setShowSessionModal(false)}>
-                  Batal
-                </button>
-                <button type="submit" className="btn btn-primary" disabled={saving}>
-                  {saving ? 'Menyimpan…' : 'Simpan sesi'}
-                </button>
-              </div>
-            </form>
+      <ModalDialog
+        open={showSessionModal}
+        titleId="ses-title"
+        onClose={() => setShowSessionModal(false)}
+        busy={saving}
+        wide
+      >
+        <h2 id="ses-title">Buat Sesi Panen</h2>
+        {formError && (
+          <div className="alert-box alert-box--error" role="alert">
+            <span className="alert-icon" aria-hidden="true">!</span>
+            <span>{formError}</span>
           </div>
-        </div>
-      )}
+        )}
+        <form onSubmit={handleCreateSession} className="auth-form">
+          <div className="field">
+            <label htmlFor="hse-season" className="field-label">
+              Musim Panen
+            </label>
+            <select
+              id="hse-season"
+              className="field-input"
+              value={sessionSeasonId}
+              onChange={(e) => setSessionSeasonId(e.target.value)}
+            >
+              <option value="">-- Pilih musim panen --</option>
+              {seasons.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} {s.garden?.name ? `— ${s.garden.name}` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="form-grid-2">
+            <div className="field">
+              <label htmlFor="hse-date" className="field-label">
+                Tanggal Panen
+              </label>
+              <input
+                id="hse-date"
+                type="date"
+                className="field-input"
+                value={sessionDate}
+                onChange={(e) => setSessionDate(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="hse-name" className="field-label">
+                Nama Sesi (Opsional)
+              </label>
+              <input
+                id="hse-name"
+                type="text"
+                className="field-input"
+                value={sessionName}
+                onChange={(e) => setSessionName(e.target.value)}
+                placeholder="Contoh: Petik Pagi Tahap 1"
+              />
+            </div>
+          </div>
+          <div className="field">
+            <label htmlFor="hse-notes" className="field-label">
+              Catatan (Opsional)
+            </label>
+            <input
+              id="hse-notes"
+              type="text"
+              className="field-input"
+              value={sessionNotes}
+              onChange={(e) => setSessionNotes(e.target.value)}
+            />
+          </div>
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={saving}
+              onClick={() => setShowSessionModal(false)}
+            >
+              Batal
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving ? 'Menyimpan…' : 'Simpan sesi'}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
 
       {/* Modal Catat Hasil Panen */}
-      {showRecordModal && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="rec-title">
-          <div className="modal-card modal-card--wide">
-            <h2 id="rec-title">Catat Hasil Panen Pohon</h2>
-            <p className="text-sm text-secondary">
-              Pilih sesi panen terlebih dahulu agar daftar pohon dibatasi ke kebun sesi tersebut.
-            </p>
-            {formError && (
-              <div className="alert-box alert-box--error" role="alert">
-                <span className="alert-icon" aria-hidden="true">!</span>
-                <span>{formError}</span>
-              </div>
-            )}
-            <form onSubmit={handleCreateRecord} className="auth-form">
-              <div className="field">
-                <label htmlFor="hrc-session" className="field-label">Sesi Panen</label>
-                <select
-                  id="hrc-session"
-                  className="field-input"
-                  value={recSessionId}
-                  onChange={(e) => {
-                    setRecSessionId(e.target.value);
-                    setRecTreeId('');
-                  }}
-                >
-                  <option value="">-- Pilih sesi panen --</option>
-                  {sessions.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {formatDateId(s.harvest_date)} — {s.session_name || 'Sesi'} ({s.garden?.name ?? 'Kebun'})
-                    </option>
-                  ))}
-                </select>
-              </div>
+      <ModalDialog
+        open={showRecordModal}
+        titleId="rec-title"
+        onClose={() => setShowRecordModal(false)}
+        busy={saving}
+        wide
+      >
+        <h2 id="rec-title">Catat Hasil Panen Pohon</h2>
+        <p className="text-sm text-secondary">
+          Pilih sesi panen terlebih dahulu agar daftar pohon dibatasi ke kebun sesi tersebut.
+        </p>
+        {formError && (
+          <div className="alert-box alert-box--error" role="alert">
+            <span className="alert-icon" aria-hidden="true">!</span>
+            <span>{formError}</span>
+          </div>
+        )}
+        <form onSubmit={handleCreateRecord} className="auth-form">
+          <div className="field">
+            <label htmlFor="hrc-session" className="field-label">
+              Sesi Panen
+            </label>
+            <select
+              id="hrc-session"
+              className="field-input"
+              value={recSessionId}
+              onChange={(e) => {
+                setRecSessionId(e.target.value);
+                setRecTreeId('');
+              }}
+            >
+              <option value="">-- Pilih sesi panen --</option>
+              {sessions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {formatDateId(s.harvest_date)} — {s.session_name || 'Sesi'} (
+                  {s.garden?.name ?? 'Kebun'})
+                </option>
+              ))}
+            </select>
+          </div>
 
-              <div className="field">
-                <label htmlFor="hrc-tree" className="field-label">Pohon Durian</label>
-                <select
-                  id="hrc-tree"
-                  className="field-input"
-                  value={recTreeId}
-                  onChange={(e) => setRecTreeId(e.target.value)}
-                >
-                  <option value="">-- Pilih pohon --</option>
-                  {contextualTrees.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.tree_name || t.tree_code} ({t.variety?.name ?? 'Varietas belum diisi'})
-                    </option>
-                  ))}
-                </select>
-              </div>
+          <div className="field">
+            <label htmlFor="hrc-tree" className="field-label">
+              Pohon Durian
+            </label>
+            <select
+              id="hrc-tree"
+              className="field-input"
+              value={recTreeId}
+              onChange={(e) => setRecTreeId(e.target.value)}
+            >
+              <option value="">-- Pilih pohon --</option>
+              {contextualTrees.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.tree_name || t.tree_code} ({t.variety?.name ?? 'Varietas belum diisi'})
+                </option>
+              ))}
+            </select>
+          </div>
 
-              <div className="form-grid-2">
-                <div className="field">
-                  <label htmlFor="hrc-fruits" className="field-label">Jumlah Buah Total</label>
+          <div className="form-grid-2">
+            <div className="field">
+              <label htmlFor="hrc-fruits" className="field-label">
+                Jumlah Buah Total
+              </label>
+              <input
+                id="hrc-fruits"
+                type="number"
+                min="0"
+                step="1"
+                className="field-input"
+                value={recFruitCount}
+                onChange={(e) => setRecFruitCount(e.target.value)}
+                placeholder="Contoh: 12"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="hrc-weight" className="field-label">
+                Berat Total (kg)
+              </label>
+              <input
+                id="hrc-weight"
+                type="number"
+                min="0"
+                step="0.01"
+                className="field-input"
+                value={recWeightKg}
+                onChange={(e) => setRecWeightKg(e.target.value)}
+                placeholder="Contoh: 28.5"
+              />
+            </div>
+          </div>
+
+          <label className="checkbox-item">
+            <input
+              type="checkbox"
+              checked={useGradeDetails}
+              onChange={(e) => setUseGradeDetails(e.target.checked)}
+            />
+            <span>Tambahkan rincian kualitas / grade buah (opsional)</span>
+          </label>
+
+          {useGradeDetails && (
+            <div className="card-raised" style={{ display: 'grid', gap: 8 }}>
+              <div className="field-label-row">
+                <span className="field-label">Rincian Grade</span>
+                <button
+                  type="button"
+                  className="text-link-btn"
+                  onClick={() =>
+                    setGradeRows((prev) => [
+                      ...prev,
+                      {
+                        fruit_grade: `Grade ${String.fromCharCode(65 + prev.length)}`,
+                        fruit_count: '',
+                        weight_kg: '',
+                      },
+                    ])
+                  }
+                >
+                  + Tambah grade
+                </button>
+              </div>
+              {gradeRows.map((g, idx) => (
+                <div key={idx} className="product-row-3">
                   <input
-                    id="hrc-fruits"
+                    type="text"
+                    className="field-input"
+                    placeholder="Grade"
+                    value={g.fruit_grade}
+                    onChange={(e) =>
+                      setGradeRows((prev) =>
+                        prev.map((row, i) =>
+                          i === idx ? { ...row, fruit_grade: e.target.value } : row,
+                        ),
+                      )
+                    }
+                  />
+                  <input
                     type="number"
                     min="0"
                     step="1"
                     className="field-input"
-                    value={recFruitCount}
-                    onChange={(e) => setRecFruitCount(e.target.value)}
-                    placeholder="Contoh: 12"
+                    placeholder="Buah"
+                    value={g.fruit_count}
+                    onChange={(e) =>
+                      setGradeRows((prev) =>
+                        prev.map((row, i) =>
+                          i === idx ? { ...row, fruit_count: e.target.value } : row,
+                        ),
+                      )
+                    }
                   />
-                </div>
-                <div className="field">
-                  <label htmlFor="hrc-weight" className="field-label">Berat Total (kg)</label>
                   <input
-                    id="hrc-weight"
                     type="number"
                     min="0"
                     step="0.01"
                     className="field-input"
-                    value={recWeightKg}
-                    onChange={(e) => setRecWeightKg(e.target.value)}
-                    placeholder="Contoh: 28.5"
+                    placeholder="Berat (kg)"
+                    value={g.weight_kg}
+                    onChange={(e) =>
+                      setGradeRows((prev) =>
+                        prev.map((row, i) =>
+                          i === idx ? { ...row, weight_kg: e.target.value } : row,
+                        ),
+                      )
+                    }
                   />
                 </div>
-              </div>
+              ))}
+            </div>
+          )}
 
-              <label className="checkbox-item">
-                <input
-                  type="checkbox"
-                  checked={useGradeDetails}
-                  onChange={(e) => setUseGradeDetails(e.target.checked)}
-                />
-                <span>Tambahkan rincian kualitas / grade buah (opsional)</span>
-              </label>
-
-              {useGradeDetails && (
-                <div className="card-raised" style={{ display: 'grid', gap: 8 }}>
-                  <div className="field-label-row">
-                    <span className="field-label">Rincian Grade</span>
-                    <button
-                      type="button"
-                      className="text-link-btn"
-                      onClick={() =>
-                        setGradeRows((prev) => [
-                          ...prev,
-                          { fruit_grade: `Grade ${String.fromCharCode(65 + prev.length)}`, fruit_count: '', weight_kg: '' },
-                        ])
-                      }
-                    >
-                      + Tambah grade
-                    </button>
-                  </div>
-                  {gradeRows.map((g, idx) => (
-                    <div key={idx} className="product-row-3">
-                      <input
-                        type="text"
-                        className="field-input"
-                        placeholder="Grade"
-                        value={g.fruit_grade}
-                        onChange={(e) =>
-                          setGradeRows((prev) =>
-                            prev.map((row, i) => (i === idx ? { ...row, fruit_grade: e.target.value } : row)),
-                          )
-                        }
-                      />
-                      <input
-                        type="number"
-                        min="0"
-                        step="1"
-                        className="field-input"
-                        placeholder="Buah"
-                        value={g.fruit_count}
-                        onChange={(e) =>
-                          setGradeRows((prev) =>
-                            prev.map((row, i) => (i === idx ? { ...row, fruit_count: e.target.value } : row)),
-                          )
-                        }
-                      />
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        className="field-input"
-                        placeholder="Berat (kg)"
-                        value={g.weight_kg}
-                        onChange={(e) =>
-                          setGradeRows((prev) =>
-                            prev.map((row, i) => (i === idx ? { ...row, weight_kg: e.target.value } : row)),
-                          )
-                        }
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <div className="field">
-                <label htmlFor="hrc-notes" className="field-label">Catatan (Opsional)</label>
-                <input
-                  id="hrc-notes"
-                  type="text"
-                  className="field-input"
-                  value={recNotes}
-                  onChange={(e) => setRecNotes(e.target.value)}
-                />
-              </div>
-
-              <div className="modal-actions">
-                <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => setShowRecordModal(false)}>
-                  Batal
-                </button>
-                <button type="submit" className="btn btn-primary" disabled={saving}>
-                  {saving ? 'Menyimpan…' : 'Simpan panen'}
-                </button>
-              </div>
-            </form>
+          <div className="field">
+            <label htmlFor="hrc-notes" className="field-label">
+              Catatan (Opsional)
+            </label>
+            <input
+              id="hrc-notes"
+              type="text"
+              className="field-input"
+              value={recNotes}
+              onChange={(e) => setRecNotes(e.target.value)}
+            />
           </div>
-        </div>
-      )}
+
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={saving}
+              onClick={() => setShowRecordModal(false)}
+            >
+              Batal
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving ? 'Menyimpan…' : 'Simpan panen'}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
     </AdminLayout>
   );
 }

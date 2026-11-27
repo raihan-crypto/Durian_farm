@@ -361,33 +361,6 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
       activePage="dashboard"
       breadcrumbTitle="Dashboard"
       onNavigate={onNavigate}
-      topbarActions={
-        <div className="row-actions">
-          {isOwnerRole && canManageGardens && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => setShowAddGarden(true)}
-            >
-              {ownerNeedsFirstGarden ? 'Daftarkan kebun' : 'Tambah kebun'}
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={refreshing || loading}
-            onClick={() => {
-              void loadSummary(true);
-              if (selectedWeatherGardenId) {
-                void loadWeatherForGarden(selectedWeatherGardenId);
-              }
-            }}
-          >
-            <RefreshIcon size={15} />
-            <span>{refreshing ? 'Memperbarui…' : 'Perbarui'}</span>
-          </button>
-        </div>
-      }
     >
       {accountCreatedNotice && (
         <div className="alert-box alert-box--info" role="status">
@@ -417,6 +390,23 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
             {describeRoleScope(roles)}
             {summaryUpdatedAt ? ` • Data dimuat ${formatDateTimeId(summaryUpdatedAt)}` : ''}
           </p>
+        </div>
+
+        <div className="page-header-actions">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={refreshing || loading}
+            onClick={() => {
+              void loadSummary(true);
+              if (selectedWeatherGardenId) {
+                void loadWeatherForGarden(selectedWeatherGardenId);
+              }
+            }}
+          >
+            <RefreshIcon size={15} />
+            <span>{refreshing ? 'Memperbarui…' : 'Perbarui'}</span>
+          </button>
         </div>
       </header>
 
@@ -800,9 +790,9 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
                   <button
                     type="button"
                     className="kpi-link"
-                    onClick={() => onNavigate(`${ROUTES.harvest}?tab=sessions`)}
+                    onClick={() => onNavigate(ROUTES.harvestSessions)}
                   >
-                    Buka sesi &amp; hasil panen →
+                    Buka sesi panen →
                   </button>
                 )}
               </article>
@@ -865,7 +855,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
                 <button
                   type="button"
                   className="btn btn-secondary"
-                  onClick={() => onNavigate(`${ROUTES.admin}?tab=sync`)}
+                  onClick={() => onNavigate(ROUTES.adminSync)}
                 >
                   Log Sinkronisasi →
                 </button>
@@ -890,7 +880,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
                     <button
                       type="button"
                       className="text-link-btn"
-                      onClick={() => onNavigate(`${ROUTES.harvest}?tab=sessions`)}
+                      onClick={() => onNavigate(ROUTES.harvestSessions)}
                     >
                       Sesi panen →
                     </button>
@@ -951,7 +941,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
                     <button
                       type="button"
                       className="text-link-btn"
-                      onClick={() => onNavigate(`${ROUTES.harvest}?tab=sessions`)}
+                      onClick={() => onNavigate(ROUTES.harvestSessions)}
                     >
                       Lihat di Sesi Panen →
                     </button>

@@ -7,6 +7,7 @@ import {
   parseCoordinatePair,
   TerritoryLocationCard,
 } from '../components/TerritoryLocationCard';
+import { TreeStatusBadge } from '../components/TreeStatusBadge';
 import { ROUTES } from '../router';
 import type {
   ActivityRecordItem,
@@ -40,16 +41,6 @@ interface GardenActivityEntry {
   summary: string;
   recorderName: string;
 }
-
-const TREE_STATUS_LABELS: Record<string, { label: string; tone: string }> = {
-  active: { label: 'Aktif', tone: 'status-badge--success' },
-  monitoring: { label: 'Dalam pemantauan', tone: 'status-badge--warning' },
-  sick: { label: 'Sakit', tone: 'status-badge--error' },
-  inactive: { label: 'Nonaktif', tone: '' },
-  unproductive: { label: 'Tidak produktif', tone: 'status-badge--warning' },
-  dead: { label: 'Mati', tone: 'status-badge--error' },
-  removed: { label: 'Dihapus', tone: '' },
-};
 
 const ACTIVITY_KIND_LABELS: Record<ActivityKind, string> = {
   fertilization: 'Pemupukan',
@@ -584,15 +575,6 @@ export function GardenDetailPage({ gardenId, onNavigate }: GardenDetailPageProps
       activePage="gardens"
       breadcrumbTitle={garden ? `Kebun / ${garden.name}` : 'Detail Kebun'}
       onNavigate={onNavigate}
-      topbarActions={
-        <button
-          type="button"
-          className="btn btn-secondary"
-          onClick={() => onNavigate(ROUTES.gardens)}
-        >
-          ← Daftar Kebun
-        </button>
-      }
     >
       {feedback && (
         <div className="alert-box alert-box--info" role="status">
@@ -845,7 +827,7 @@ export function GardenDetailPage({ gardenId, onNavigate }: GardenDetailPageProps
                         setShowAddTree(true);
                       }}
                     >
-                      Tambah pohon
+                      Tambah Pohon
                     </button>
                   )}
                 </div>
@@ -890,44 +872,38 @@ export function GardenDetailPage({ gardenId, onNavigate }: GardenDetailPageProps
                           </tr>
                         </thead>
                         <tbody>
-                          {paginatedTrees.map((tree) => {
-                            const statusMeta = TREE_STATUS_LABELS[tree.status] ?? {
-                              label: tree.status_label || tree.status,
-                              tone: '',
-                            };
-                            return (
-                              <tr key={tree.id}>
-                                <td>
-                                  <button
-                                    type="button"
-                                    className="table-primary-link"
-                                    onClick={() => onNavigate(ROUTES.treeDetail(tree.id))}
-                                  >
-                                    {tree.tree_name || tree.tree_code}
-                                  </button>
-                                  <div className="text-sm text-secondary">
-                                    Kode: {tree.tree_code}
-                                  </div>
-                                </td>
-                                <td>{tree.variety?.name ?? 'Belum tersedia'}</td>
-                                <td>{formatTreeAge(tree)}</td>
-                                <td>
-                                  <span className={`status-badge ${statusMeta.tone}`}>
-                                    <span>{tree.status_label || statusMeta.label}</span>
-                                  </span>
-                                </td>
-                                <td>
-                                  <button
-                                    type="button"
-                                    className="btn btn-secondary btn-compact"
-                                    onClick={() => onNavigate(ROUTES.treeDetail(tree.id))}
-                                  >
-                                    Lihat detail
-                                  </button>
-                                </td>
-                              </tr>
-                            );
-                          })}
+                          {paginatedTrees.map((tree) => (
+                            <tr key={tree.id}>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="table-primary-link"
+                                  onClick={() => onNavigate(ROUTES.treeDetail(tree.id))}
+                                >
+                                  {tree.tree_name || tree.tree_code}
+                                </button>
+                                <div className="text-sm text-secondary">
+                                  Kode Pohon: {tree.tree_identity_number || tree.tree_code}
+                                </div>
+                              </td>
+                              <td>
+                                {tree.variety?.name ?? 'Belum tersedia'}
+                              </td>
+                              <td>{formatTreeAge(tree)}</td>
+                              <td>
+                                <TreeStatusBadge status={tree.status} />
+                              </td>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-compact"
+                                  onClick={() => onNavigate(ROUTES.treeDetail(tree.id))}
+                                >
+                                  Lihat detail
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
                         </tbody>
                       </table>
                     </div>
@@ -990,13 +966,6 @@ export function GardenDetailPage({ gardenId, onNavigate }: GardenDetailPageProps
                       <option value="flowering">Pembungaan</option>
                       <option value="fruit_development">Perkembangan Buah</option>
                     </select>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-compact"
-                      onClick={() => onNavigate(ROUTES.activities)}
-                    >
-                      Buka modul aktivitas
-                    </button>
                   </div>
                 </div>
 
@@ -1121,13 +1090,6 @@ export function GardenDetailPage({ gardenId, onNavigate }: GardenDetailPageProps
                         Reset periode
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-compact"
-                      onClick={() => onNavigate(ROUTES.harvest)}
-                    >
-                      Buka modul panen
-                    </button>
                   </div>
                 </div>
 
@@ -1688,7 +1650,7 @@ export function GardenDetailPage({ gardenId, onNavigate }: GardenDetailPageProps
         <h2 id="gd-add-tree-title">Tambah Pohon di {garden?.name}</h2>
         <p className="text-sm text-secondary">
           Konteks wilayah otomatis: {garden?.block?.village?.name ?? '-'} →{' '}
-          {garden?.block?.name ?? '-'} → {garden?.name}. Kode NIK dan QR dibuat otomatis oleh
+          {garden?.block?.name ?? '-'} → {garden?.name}. Kode Pohon dan QR dibuat otomatis oleh
           sistem.
         </p>
         <form

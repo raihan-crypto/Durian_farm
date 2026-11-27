@@ -738,13 +738,14 @@ a {
   position: sticky;
   top: 0;
   height: 100vh;
-  overflow-y: auto;
+  height: 100dvh;
+  overflow: clip;
   background: var(--sidebar-bg);
   border-right: 1px solid var(--divider);
   padding: 16px 12px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
 }
 
 .admin-layout.is-collapsed .admin-sidebar {
@@ -794,9 +795,14 @@ a {
 
 .sidebar-nav {
   display: grid;
-  gap: 18px;
+  gap: 8px;
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   align-content: start;
+  padding-right: 2px;
 }
 
 .sidebar-group {
@@ -836,6 +842,7 @@ a {
   align-items: center;
   gap: 10px;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
   transition:
     background-color var(--transition-fast),
@@ -906,6 +913,7 @@ a {
   display: flex;
   align-items: center;
   gap: 9px;
+  text-decoration: none;
   cursor: pointer;
   transition:
     background-color var(--transition-fast),
@@ -1029,6 +1037,7 @@ a {
   padding: 0;
   font: inherit;
   color: var(--text-secondary);
+  text-decoration: none;
   cursor: pointer;
 }
 
@@ -2954,6 +2963,7 @@ dialog.native-dialog::backdrop {
 @media (forced-colors: active) {
   .card,
   .status-badge,
+  .tree-status-badge,
   .theme-option.is-active,
   .sidebar-item.is-active,
   dialog.native-dialog {
@@ -2962,5 +2972,98 @@ dialog.native-dialog::backdrop {
 
   .tab-btn.is-active {
     border-bottom: 3px solid Highlight;
+  }
+}
+
+/* ==========================================================================
+   Semantic Tree Status Badges & Contextual Header Actions
+   (WEB_UI_NAVIGATION_AND_MINOR_IMPROVEMENTS_DESIGN_SPEC §2 & §6)
+   ========================================================================== */
+
+.page-header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 720px) {
+  .page-header-actions {
+    width: 100%;
+  }
+
+  .page-header-actions > .btn-primary {
+    width: 100%;
+  }
+}
+
+.tree-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  border: 1px solid var(--divider);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+}
+
+.tree-status-badge--success {
+  background: var(--success-bg);
+  color: var(--success);
+  border-color: var(--success);
+}
+
+.tree-status-badge--warning {
+  background: var(--warning-bg);
+  color: var(--warning);
+  border-color: var(--warning);
+}
+
+.tree-status-badge--error {
+  background: var(--error-bg);
+  color: var(--error);
+  border-color: var(--error);
+}
+
+.tree-status-badge--info {
+  background: var(--info-bg);
+  color: var(--info);
+  border-color: var(--info);
+}
+
+.tree-status-badge--neutral-raised {
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  border-color: var(--divider);
+}
+
+.tree-status-badge--neutral-outline {
+  background: var(--surface);
+  color: var(--text-secondary);
+  border-color: var(--outline);
+}
+
+.tree-status-badge--neutral-divider {
+  background: var(--surface);
+  color: var(--text-secondary);
+  border-color: var(--divider);
+  border-style: dashed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

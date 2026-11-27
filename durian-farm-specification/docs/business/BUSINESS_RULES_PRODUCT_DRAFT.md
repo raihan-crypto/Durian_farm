@@ -97,9 +97,11 @@ Usulan alur: pemerintah desa membuat blok dalam status **Menunggu persetujuan**;
 
 ## 11. Usulan Struktur Navigasi Web dan Label Kode
 
+> Persyaratan UI terkait usulan ini dirinci pada [`PRD_WEB_SIDEBAR_DASHBOARD_REDESIGN.md`](./PRD_WEB_SIDEBAR_DASHBOARD_REDESIGN.md) §10 dan [`WEB_SIDEBAR_DASHBOARD_DESIGN_SPEC.md`](../design/WEB_SIDEBAR_DASHBOARD_DESIGN_SPEC.md) §12. Bagian ini hanya mencatat dampak pada aturan bisnis, bukan mengubah aturan runtime terverifikasi.
+
 - Aksi tambah/buat berada pada konteks halaman terkait, bukan pada navbar global. Ini mengubah penempatan UI saja, bukan aturan create/permission.
-- Untuk mengurangi duplikasi, navigasi **Petani** dapat menjadi satu entry yang memuat pilihan tampilan Petani dan Tenaga Kerja. Kategori, relasi, role, permission, dan scope akses tetap berbeda.
+- Untuk mengurangi duplikasi, navigasi **Petani** dapat menjadi satu entry yang memuat pilihan tampilan Petani dan Tenaga Kerja. Kategori, relasi, role, permission, dan scope akses tetap berbeda; penyatuan navigasi tidak menyatukan akses.
 - Varietas mempunyai `code` unik yang boleh ditampilkan bersama nama. Pohon memiliki `tree_code` dan `tree_identity_number`; label **Kode Pohon** di UI perlu dipetakan secara eksplisit ke field yang dipilih dan tidak mengubah nilai/formatnya.
 - Pemupukan dan Penyemprotan merupakan tujuan berbeda; Pembungaan dan Perkembangan Buah boleh berada di satu modul bila jenis catatan serta validasinya tetap eksplisit.
-- Musim Panen tetap modul tersendiri. Sesi Panen dapat memuat pengelolaan sesi/hasil serta laporan/ekspor dalam satu konteks, tunduk pada permission dan filter yang sama.
+- Musim Panen tetap modul tersendiri. Sesi Panen dapat memuat pengelolaan sesi/hasil serta laporan/ekspor dalam satu konteks, tunduk pada permission dan filter yang sama. Ini perubahan struktur UI, bukan perubahan hubungan data panen.
 - Penggabungan menu Penggunaan, Organisasi, Pengguna, dan Role & Permission menjadi satu tujuan sidebar tidak menyatukan permission pada masing-masing fungsi.

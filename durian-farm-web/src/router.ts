@@ -10,14 +10,25 @@ export type AppRoute =
   | { page: 'gardens' }
   | { page: 'gardenDetail'; gardenId: string }
   | { page: 'trees' }
+  | { page: 'treeMeasurements' }
   | { page: 'treeDetail'; treeId: string }
   | { page: 'qrCodes' }
   | { page: 'varieties' }
   | { page: 'products' }
   | { page: 'activities' }
+  | { page: 'activityFertilization' }
+  | { page: 'activitySpraying' }
+  | { page: 'activityFloweringFruit' }
   | { page: 'harvest' }
+  | { page: 'harvestSeasons' }
+  | { page: 'harvestSessions' }
   | { page: 'actors' }
+  | { page: 'legacyWorkers' }
   | { page: 'admin' }
+  | { page: 'adminRoles' }
+  | { page: 'adminAudit' }
+  | { page: 'adminSync' }
+  | { page: 'adminTrash' }
   | { page: 'monitoring' };
 
 export const ROUTES = {
@@ -32,14 +43,24 @@ export const ROUTES = {
   gardens: '/gardens',
   gardenDetail: (id: string) => `/gardens/${encodeURIComponent(id)}`,
   trees: '/trees',
+  treeMeasurements: '/tree-measurements',
   treeDetail: (id: string) => `/trees/${encodeURIComponent(id)}`,
   qrCodes: '/qr-codes',
   varieties: '/varieties',
   products: '/products',
   activities: '/activities',
+  activityFertilization: '/activities/fertilization',
+  activitySpraying: '/activities/spraying',
+  activityFloweringFruit: '/activities/flowering-fruit',
   harvest: '/harvest',
+  harvestSeasons: '/harvest/seasons',
+  harvestSessions: '/harvest/sessions',
   actors: '/actors',
   admin: '/admin',
+  adminRoles: '/admin/roles',
+  adminAudit: '/admin/audit',
+  adminSync: '/admin/sync',
+  adminTrash: '/admin/trash',
   monitoring: '/monitoring',
 } as const;
 
@@ -52,17 +73,32 @@ const PROTECTED_PAGES = new Set<AppRoute['page']>([
   'gardens',
   'gardenDetail',
   'trees',
+  'treeMeasurements',
   'treeDetail',
   'qrCodes',
   'varieties',
   'products',
   'activities',
+  'activityFertilization',
+  'activitySpraying',
+  'activityFloweringFruit',
   'harvest',
+  'harvestSeasons',
+  'harvestSessions',
   'actors',
+  'legacyWorkers',
   'admin',
+  'adminRoles',
+  'adminAudit',
+  'adminSync',
+  'adminTrash',
   'monitoring',
 ]);
 const GUEST_ONLY_PAGES = new Set<AppRoute['page']>(['login', 'register']);
+
+export function isProtectedWorkspaceRoute(route: AppRoute): boolean {
+  return PROTECTED_PAGES.has(route.page);
+}
 
 export function parseRoute(pathname: string, search = ''): AppRoute {
   const normalized = pathname.replace(/\/+$/, '') || '/';
@@ -74,13 +110,26 @@ export function parseRoute(pathname: string, search = ''): AppRoute {
   if (normalized === '/blocks') return { page: 'blocks' };
   if (normalized === '/gardens') return { page: 'gardens' };
   if (normalized === '/trees') return { page: 'trees' };
+  if (normalized === '/tree-measurements') return { page: 'treeMeasurements' };
   if (normalized === '/qr-codes') return { page: 'qrCodes' };
   if (normalized === '/varieties') return { page: 'varieties' };
   if (normalized === '/products') return { page: 'products' };
   if (normalized === '/activities') return { page: 'activities' };
+  if (normalized === '/activities/fertilization') return { page: 'activityFertilization' };
+  if (normalized === '/activities/spraying') return { page: 'activitySpraying' };
+  if (normalized === '/activities/flowering-fruit') return { page: 'activityFloweringFruit' };
   if (normalized === '/harvest') return { page: 'harvest' };
+  if (normalized === '/harvest/seasons') return { page: 'harvestSeasons' };
+  if (normalized === '/harvest/sessions') return { page: 'harvestSessions' };
   if (normalized === '/actors') return { page: 'actors' };
+  if (normalized === '/tenaga-kerja' || normalized === '/farmers') {
+    return { page: 'legacyWorkers' };
+  }
   if (normalized === '/admin') return { page: 'admin' };
+  if (normalized === '/admin/roles') return { page: 'adminRoles' };
+  if (normalized === '/admin/audit') return { page: 'adminAudit' };
+  if (normalized === '/admin/sync') return { page: 'adminSync' };
+  if (normalized === '/admin/trash') return { page: 'adminTrash' };
   if (normalized === '/monitoring') return { page: 'monitoring' };
 
   const villageDetailMatch = normalized.match(/^\/villages\/([^/]+)$/);
@@ -135,6 +184,8 @@ export function routeToPath(route: AppRoute): string {
       return ROUTES.gardenDetail(route.gardenId);
     case 'trees':
       return ROUTES.trees;
+    case 'treeMeasurements':
+      return ROUTES.treeMeasurements;
     case 'treeDetail':
       return ROUTES.treeDetail(route.treeId);
     case 'qrCodes':
@@ -145,12 +196,32 @@ export function routeToPath(route: AppRoute): string {
       return ROUTES.products;
     case 'activities':
       return ROUTES.activities;
+    case 'activityFertilization':
+      return ROUTES.activityFertilization;
+    case 'activitySpraying':
+      return ROUTES.activitySpraying;
+    case 'activityFloweringFruit':
+      return ROUTES.activityFloweringFruit;
     case 'harvest':
       return ROUTES.harvest;
+    case 'harvestSeasons':
+      return ROUTES.harvestSeasons;
+    case 'harvestSessions':
+      return ROUTES.harvestSessions;
     case 'actors':
       return ROUTES.actors;
+    case 'legacyWorkers':
+      return `${ROUTES.actors}?type=tenaga_kerja`;
     case 'admin':
       return ROUTES.admin;
+    case 'adminRoles':
+      return ROUTES.adminRoles;
+    case 'adminAudit':
+      return ROUTES.adminAudit;
+    case 'adminSync':
+      return ROUTES.adminSync;
+    case 'adminTrash':
+      return ROUTES.adminTrash;
     case 'monitoring':
       return ROUTES.monitoring;
     case 'landing':
@@ -159,11 +230,14 @@ export function routeToPath(route: AppRoute): string {
 }
 
 export function resolveEffectiveRoute(route: AppRoute, isAuthenticated: boolean): AppRoute {
-  if (PROTECTED_PAGES.has(route.page) && !isAuthenticated) {
+  if (!isAuthenticated && PROTECTED_PAGES.has(route.page)) {
     return { page: 'login' };
   }
-  if (GUEST_ONLY_PAGES.has(route.page) && isAuthenticated) {
+  if (isAuthenticated && GUEST_ONLY_PAGES.has(route.page)) {
     return { page: 'dashboard' };
+  }
+  if (isAuthenticated && route.page === 'legacyWorkers') {
+    return { page: 'actors' };
   }
   return route;
 }

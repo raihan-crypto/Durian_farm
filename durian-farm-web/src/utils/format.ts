@@ -58,7 +58,7 @@ export function formatDateId(isoDate: string | null | undefined): string {
 const ROLE_LABELS_ID: Record<string, string> = {
   super_admin: 'Super Administrator',
   admin: 'Administrator',
-  petani: 'Petani / Pemilik Kebun',
+  petani: 'Petani / Pengelola Kebun',
   owner: 'Pemilik Kebun',
   tenaga_kerja: 'Tenaga Kerja Lapangan',
   farmer: 'Tenaga Kerja Lapangan',

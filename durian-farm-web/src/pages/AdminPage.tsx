@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { apiClient, ApiError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { AdminLayout } from '../components/AdminLayout';
 import { ModalDialog } from '../components/ModalDialog';
+import { ROUTES } from '../router';
 import type {
   AuditLogItem,
   OrganizationItem,
@@ -12,46 +13,95 @@ import type {
   TrashBinPayload,
   UserListItem,
 } from '../types/api';
-import { formatDateId, formatNumberId, formatRoleLabel } from '../utils/format';
+import {
+  describeRoleScope,
+  formatDateId,
+  formatNumberId,
+  formatRoleLabel,
+} from '../utils/format';
+
+export type AdminModuleMode = 'roles' | 'audit' | 'sync' | 'trash';
+type AccessSectionKey = 'usage' | 'organizations' | 'users' | 'roles';
 
 interface AdminPageProps {
+  fixedMode?: AdminModuleMode;
   searchQuery?: string;
   onNavigate: (path: string) => void;
 }
 
-type AdminTab = 'users' | 'organizations' | 'roles' | 'sync' | 'audit' | 'trash';
-
-function parseAdminTab(searchQuery?: string): AdminTab {
+function resolveAdminModuleMode(
+  fixedMode?: AdminModuleMode,
+  searchQuery?: string,
+): AdminModuleMode {
+  if (fixedMode) return fixedMode;
   const params = new URLSearchParams(searchQuery ?? '');
   const t = params.get('tab');
-  if (
-    t === 'users' ||
-    t === 'organizations' ||
-    t === 'roles' ||
-    t === 'sync' ||
-    t === 'audit' ||
-    t === 'trash'
-  ) {
-    return t;
-  }
-  return 'users';
+  if (t === 'audit') return 'audit';
+  if (t === 'sync') return 'sync';
+  if (t === 'trash') return 'trash';
+  return 'roles';
 }
 
-export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
-  const { roles, permissions } = useAuth();
+function parseRequestedAccessSection(searchQuery?: string): AccessSectionKey | null {
+  const params = new URLSearchParams(searchQuery ?? '');
+  const s = params.get('section') || params.get('tab');
+  if (s === 'usage' || s === 'organizations' || s === 'users' || s === 'roles') {
+    return s;
+  }
+  return null;
+}
+
+export function AdminPage({ fixedMode, searchQuery, onNavigate }: AdminPageProps) {
+  const { user, roles, permissions } = useAuth();
   const isSuperAdmin = roles.includes('super_admin');
+  const isAdmin = isSuperAdmin || roles.includes('admin');
+
+  const canViewUsers =
+    isSuperAdmin || permissions.includes('users.view') || permissions.includes('users.manage');
   const canManageUsers = isSuperAdmin || permissions.includes('users.manage');
   const canViewOrgs = isSuperAdmin || permissions.includes('organizations.view');
+  const canManageOrgs = isSuperAdmin || permissions.includes('organizations.manage');
   const canViewRoles = isSuperAdmin || permissions.includes('roles.view');
+  const canViewUsage = canViewUsers || canViewOrgs || canViewRoles;
   const canViewSync =
-    isSuperAdmin || permissions.includes('sync.access') || permissions.includes('audit.view');
+    isSuperAdmin || permissions.includes('audit.view') || (isAdmin && permissions.includes('sync.access'));
   const canViewAudit = isSuperAdmin || permissions.includes('audit.view');
 
-  const [tab, setTab] = useState<AdminTab>(() => parseAdminTab(searchQuery));
+  const moduleMode = resolveAdminModuleMode(fixedMode, searchQuery);
+
+  // Authorized sections within the consolidated "Role & Permission" destination (FR-NAV-13 & Design Spec §9)
+  const allowedAccessSections = useMemo<
+    Array<{ key: AccessSectionKey; label: string }>
+  >(() => {
+    const list: Array<{ key: AccessSectionKey; label: string }> = [];
+    if (canViewUsage) list.push({ key: 'usage', label: 'Penggunaan' });
+    if (canViewOrgs) list.push({ key: 'organizations', label: 'Organisasi' });
+    if (canViewUsers) list.push({ key: 'users', label: 'Pengguna' });
+    if (canViewRoles) list.push({ key: 'roles', label: 'Role & Permission' });
+    return list;
+  }, [canViewUsage, canViewOrgs, canViewUsers, canViewRoles]);
+
+  const resolveValidAccessSection = useCallback(
+    (query?: string): AccessSectionKey => {
+      const requested = parseRequestedAccessSection(query);
+      if (requested && allowedAccessSections.some((s) => s.key === requested)) {
+        return requested;
+      }
+      if (allowedAccessSections.some((s) => s.key === 'roles')) return 'roles';
+      return allowedAccessSections[0]?.key ?? 'usage';
+    },
+    [allowedAccessSections],
+  );
+
+  const [accessSection, setAccessSection] = useState<AccessSectionKey>(() =>
+    resolveValidAccessSection(searchQuery),
+  );
 
   useEffect(() => {
-    setTab(parseAdminTab(searchQuery));
-  }, [searchQuery]);
+    if (moduleMode === 'roles') {
+      setAccessSection(resolveValidAccessSection(searchQuery));
+    }
+  }, [moduleMode, searchQuery, resolveValidAccessSection]);
 
   const [users, setUsers] = useState<UserListItem[]>([]);
   const [orgs, setOrgs] = useState<OrganizationItem[]>([]);
@@ -75,6 +125,13 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
   const [newRoleName, setNewRoleName] = useState('petani');
   const [savingUser, setSavingUser] = useState(false);
 
+  // Create organization modal
+  const [showOrgForm, setShowOrgForm] = useState(false);
+  const [orgName, setOrgName] = useState('');
+  const [orgCode, setOrgCode] = useState('');
+  const [orgAddress, setOrgAddress] = useState('');
+  const [savingOrg, setSavingOrg] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -85,31 +142,44 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
       setLoading(true);
       setError(null);
       try {
-        if (tab === 'users') {
-          const res = await apiClient.users(
-            { search: search.trim() || undefined, per_page: 50 },
-            signal,
-          );
-          if (!signal?.aborted) setUsers(res?.items ?? []);
-        } else if (tab === 'organizations') {
-          const res = await apiClient.organizations(
-            { search: search.trim() || undefined, per_page: 50 },
-            signal,
-          );
-          if (!signal?.aborted) setOrgs(res?.items ?? []);
-        } else if (tab === 'roles') {
-          const res = await apiClient.roles(signal);
-          if (!signal?.aborted) setRolesList(Array.isArray(res) ? res : []);
-        } else if (tab === 'sync') {
+        if (moduleMode === 'roles') {
+          if (accessSection === 'usage') {
+            const [uRes, oRes, rRes] = await Promise.all([
+              canViewUsers ? apiClient.users({ per_page: 50 }, signal).catch(() => null) : Promise.resolve(null),
+              canViewOrgs ? apiClient.organizations({ per_page: 50 }, signal).catch(() => null) : Promise.resolve(null),
+              canViewRoles ? apiClient.roles(signal).catch(() => null) : Promise.resolve(null),
+            ]);
+            if (!signal?.aborted) {
+              if (uRes) setUsers(uRes.items ?? []);
+              if (oRes) setOrgs(oRes.items ?? []);
+              if (Array.isArray(rRes)) setRolesList(rRes);
+            }
+          } else if (accessSection === 'organizations' && canViewOrgs) {
+            const res = await apiClient.organizations(
+              { search: search.trim() || undefined, per_page: 50 },
+              signal,
+            );
+            if (!signal?.aborted) setOrgs(res?.items ?? []);
+          } else if (accessSection === 'users' && canViewUsers) {
+            const res = await apiClient.users(
+              { search: search.trim() || undefined, per_page: 50 },
+              signal,
+            );
+            if (!signal?.aborted) setUsers(res?.items ?? []);
+          } else if (accessSection === 'roles' && canViewRoles) {
+            const res = await apiClient.roles(signal);
+            if (!signal?.aborted) setRolesList(Array.isArray(res) ? res : []);
+          }
+        } else if (moduleMode === 'sync' && canViewSync) {
           const res = await apiClient.syncLogs(
             { sync_status: syncStatusFilter || undefined, per_page: 40 },
             signal,
           );
           if (!signal?.aborted) setSyncLogs(res?.items ?? []);
-        } else if (tab === 'audit') {
+        } else if (moduleMode === 'audit' && canViewAudit) {
           const res = await apiClient.auditLogs({ per_page: 40 }, signal);
           if (!signal?.aborted) setAudits(res?.items ?? []);
-        } else if (tab === 'trash' && isSuperAdmin) {
+        } else if (moduleMode === 'trash' && isSuperAdmin) {
           const res = await apiClient.trashBin(trashEntityFilter || undefined, signal);
           if (!signal?.aborted) setTrashData(res);
         }
@@ -122,7 +192,19 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [tab, search, syncStatusFilter, trashEntityFilter, isSuperAdmin],
+    [
+      moduleMode,
+      accessSection,
+      search,
+      syncStatusFilter,
+      trashEntityFilter,
+      isSuperAdmin,
+      canViewUsers,
+      canViewOrgs,
+      canViewRoles,
+      canViewSync,
+      canViewAudit,
+    ],
   );
 
   useEffect(() => {
@@ -160,6 +242,33 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
       setError(err instanceof ApiError ? err.message : 'Gagal membuat akun pengguna.');
     } finally {
       setSavingUser(false);
+    }
+  }
+
+  async function handleCreateOrganization(e: FormEvent) {
+    e.preventDefault();
+    if (!orgName.trim()) {
+      setError('Nama organisasi wajib diisi.');
+      return;
+    }
+    setSavingOrg(true);
+    setError(null);
+    try {
+      await apiClient.createOrganization({
+        name: orgName.trim(),
+        code: orgCode.trim() || undefined,
+        address: orgAddress.trim() || undefined,
+      });
+      setShowOrgForm(false);
+      setOrgName('');
+      setOrgCode('');
+      setOrgAddress('');
+      setFeedback('Organisasi baru berhasil ditambahkan.');
+      void loadData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Gagal menambahkan organisasi.');
+    } finally {
+      setSavingOrg(false);
     }
   }
 
@@ -241,171 +350,153 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
   }
 
   const activeNavKey =
-    tab === 'roles'
-      ? 'admin-roles'
-      : tab === 'audit'
-        ? 'admin-audit'
-        : tab === 'sync'
-          ? 'admin-sync'
-          : tab === 'trash'
-            ? 'admin-trash'
-            : 'admin-users';
+    moduleMode === 'audit'
+      ? 'admin-audit'
+      : moduleMode === 'sync'
+        ? 'admin-sync'
+        : moduleMode === 'trash'
+          ? 'admin-trash'
+          : 'admin-roles';
 
-  const activeBreadcrumb =
-    tab === 'roles'
-      ? 'Role & Permission'
-      : tab === 'audit'
-        ? 'Audit Log'
-        : tab === 'sync'
-          ? 'Log Sinkronisasi'
-          : tab === 'trash'
-            ? 'Pusat Data Terhapus'
-            : tab === 'organizations'
-              ? 'Organisasi'
-              : 'Pengguna';
+  const pageTitle =
+    moduleMode === 'audit'
+      ? 'Audit Log'
+      : moduleMode === 'sync'
+        ? 'Log Sinkronisasi'
+        : moduleMode === 'trash'
+          ? 'Pusat Data Terhapus'
+          : 'Role & Permission';
+
+  const activeUsersCount = users.filter((u) => u.is_active !== false).length;
 
   return (
     <AdminLayout
       activePage={activeNavKey}
-      breadcrumbTitle={activeBreadcrumb}
+      breadcrumbTitle={pageTitle}
       onNavigate={onNavigate}
-      topbarActions={
-        tab === 'users' && canManageUsers ? (
-          <button type="button" className="btn btn-primary" onClick={() => setShowUserForm(true)}>
-            Tambah pengguna
-          </button>
-        ) : tab === 'trash' && isSuperAdmin ? (
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={busyAction === 'prune-all'}
-            onClick={() => void handleRunRetentionPrune()}
-          >
-            {busyAction === 'prune-all' ? 'Memangkas…' : 'Bersihkan > 30 Hari'}
-          </button>
-        ) : undefined
-      }
     >
       <section className="card">
         <div className="page-header-row">
           <div>
-            <h1 className="page-title">Sistem, Sinkronisasi &amp; Audit</h1>
+            <h1 className="page-title">{pageTitle}</h1>
             <p className="text-body text-secondary">
-              Kelola pengguna, organisasi, peran, pemantauan log sinkronisasi mobile, audit
-              perubahan, dan pusat pemulihan Data Terhapus.
+              {moduleMode === 'audit'
+                ? 'Rekam jejak perubahan data, pemulihan, dan aktivitas sistem yang tidak dapat diubah.'
+                : moduleMode === 'sync'
+                  ? 'Pemantauan status transaksi sinkronisasi perangkat mobile lapangan.'
+                  : moduleMode === 'trash'
+                    ? 'Pusat pemulihan dan pemangkasan data terhapus lunak khusus Super Administrator.'
+                    : 'Administrasi penggunaan akses, organisasi, akun pengguna, serta definisi peran dan izin.'}
             </p>
           </div>
-          {(tab === 'users' || tab === 'organizations') && (
-            <input
-              type="search"
-              aria-label="Cari pengguna atau organisasi"
-              className="field-input search-input"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari nama atau email…"
-            />
-          )}
-          {tab === 'sync' && (
-            <select
-              aria-label="Filter status sinkronisasi"
-              className="field-input filter-select"
-              value={syncStatusFilter}
-              onChange={(e) => setSyncStatusFilter(e.target.value)}
-            >
-              <option value="">Semua Status Sync</option>
-              <option value="synced">Tersinkron</option>
-              <option value="failed">Gagal</option>
-              <option value="conflict">Konflik</option>
-            </select>
-          )}
-          {tab === 'trash' && isSuperAdmin && (
-            <select
-              aria-label="Filter jenis objek Data Terhapus"
-              className="field-input filter-select"
-              value={trashEntityFilter}
-              onChange={(e) => setTrashEntityFilter(e.target.value)}
-            >
-              <option value="">Semua Objek</option>
-              <option value="villages">Desa</option>
-              <option value="blocks">Blok</option>
-              <option value="gardens">Kebun</option>
-              <option value="trees">Pohon Durian</option>
-              <option value="varieties">Varietas Durian</option>
-              <option value="products">Produk Pertanian</option>
-              <option value="categories">Kategori Produk</option>
-              <option value="owners">Pemilik Kebun</option>
-              <option value="farmers">Tenaga Kerja</option>
-              <option value="users">Pengguna</option>
-            </select>
-          )}
+
+          <div className="page-header-actions">
+            {moduleMode === 'roles' &&
+              (accessSection === 'users' || accessSection === 'organizations') && (
+                <input
+                  type="search"
+                  aria-label={
+                    accessSection === 'users' ? 'Cari pengguna' : 'Cari organisasi'
+                  }
+                  className="field-input search-input"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Cari nama atau email…"
+                />
+              )}
+
+            {moduleMode === 'roles' && accessSection === 'users' && canManageUsers && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setShowUserForm(true)}
+              >
+                Tambah Pengguna
+              </button>
+            )}
+
+            {moduleMode === 'roles' && accessSection === 'organizations' && canManageOrgs && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setShowOrgForm(true)}
+              >
+                Tambah Organisasi
+              </button>
+            )}
+
+            {moduleMode === 'sync' && canViewSync && (
+              <select
+                aria-label="Filter status sinkronisasi"
+                className="field-input filter-select"
+                value={syncStatusFilter}
+                onChange={(e) => setSyncStatusFilter(e.target.value)}
+              >
+                <option value="">Semua Status Sync</option>
+                <option value="synced">Tersinkron</option>
+                <option value="failed">Gagal</option>
+                <option value="conflict">Konflik</option>
+              </select>
+            )}
+
+            {moduleMode === 'trash' && isSuperAdmin && (
+              <>
+                <select
+                  aria-label="Filter jenis objek Data Terhapus"
+                  className="field-input filter-select"
+                  value={trashEntityFilter}
+                  onChange={(e) => setTrashEntityFilter(e.target.value)}
+                >
+                  <option value="">Semua Objek</option>
+                  <option value="villages">Desa</option>
+                  <option value="blocks">Blok</option>
+                  <option value="gardens">Kebun</option>
+                  <option value="trees">Pohon Durian</option>
+                  <option value="varieties">Varietas Durian</option>
+                  <option value="products">Produk Pertanian</option>
+                  <option value="categories">Kategori Produk</option>
+                  <option value="owners">Pemilik Kebun</option>
+                  <option value="farmers">Tenaga Kerja</option>
+                  <option value="users">Pengguna</option>
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={busyAction === 'prune-all'}
+                  onClick={() => void handleRunRetentionPrune()}
+                >
+                  {busyAction === 'prune-all' ? 'Memangkas…' : 'Bersihkan > 30 Hari'}
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
-        <div className="tab-strip" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'users'}
-            className={tab === 'users' ? 'tab-btn is-active' : 'tab-btn'}
-            onClick={() => onNavigate('/admin?tab=users')}
+        {/* Consolidated internal sections ONLY inside Role & Permission (FR-NAV-13 & Design Spec §9) */}
+        {moduleMode === 'roles' && allowedAccessSections.length > 0 && (
+          <div
+            className="tab-strip"
+            role="tablist"
+            aria-label="Bagian administrasi Role dan Permission"
           >
-            Pengguna
-          </button>
-          {canViewOrgs && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'organizations'}
-              className={tab === 'organizations' ? 'tab-btn is-active' : 'tab-btn'}
-              onClick={() => onNavigate('/admin?tab=organizations')}
-            >
-              Organisasi
-            </button>
-          )}
-          {canViewRoles && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'roles'}
-              className={tab === 'roles' ? 'tab-btn is-active' : 'tab-btn'}
-              onClick={() => onNavigate('/admin?tab=roles')}
-            >
-              Role &amp; Permission
-            </button>
-          )}
-          {canViewSync && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'sync'}
-              className={tab === 'sync' ? 'tab-btn is-active' : 'tab-btn'}
-              onClick={() => onNavigate('/admin?tab=sync')}
-            >
-              Log Sinkronisasi
-            </button>
-          )}
-          {canViewAudit && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'audit'}
-              className={tab === 'audit' ? 'tab-btn is-active' : 'tab-btn'}
-              onClick={() => onNavigate('/admin?tab=audit')}
-            >
-              Audit Log
-            </button>
-          )}
-          {isSuperAdmin && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'trash'}
-              className={tab === 'trash' ? 'tab-btn is-active' : 'tab-btn'}
-              onClick={() => onNavigate('/admin?tab=trash')}
-            >
-              Pusat Data Terhapus
-            </button>
-          )}
-        </div>
+            {allowedAccessSections.map((sec) => (
+              <button
+                key={sec.key}
+                type="button"
+                role="tab"
+                aria-selected={accessSection === sec.key}
+                className={accessSection === sec.key ? 'tab-btn is-active' : 'tab-btn'}
+                onClick={() => {
+                  setAccessSection(sec.key);
+                  setSearch('');
+                  onNavigate(`${ROUTES.adminRoles}?section=${sec.key}`);
+                }}
+              >
+                {sec.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {feedback && (
           <div className="alert-box alert-box--info" role="status" style={{ marginTop: 16 }}>
@@ -424,129 +515,220 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
           <p className="text-body text-secondary" style={{ marginTop: 20 }}>
             Memuat data…
           </p>
-        ) : tab === 'users' ? (
-          <div
-            className="table-wrap"
-            tabIndex={0}
-            role="region"
-            aria-label="Daftar pengguna"
-            style={{ marginTop: 20 }}
-          >
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Nama</th>
-                  <th>Email</th>
-                  <th>Peran</th>
-                  <th>Status</th>
-                  {canManageUsers && <th>Aksi</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((u) => {
-                  const rawRoles = (u.roles ?? []).map((r) =>
-                    typeof r === 'string' ? r : r.name,
-                  );
-                  const isTargetSuper = rawRoles.includes('super_admin');
-                  const roleNames = rawRoles.map((r) => formatRoleLabel(r)).join(', ');
-                  return (
-                    <tr key={u.id}>
-                      <td>
-                        <strong>{u.name}</strong>
-                      </td>
-                      <td>{u.email}</td>
-                      <td>{roleNames || '-'}</td>
-                      <td>
-                        <span
-                          className={
-                            u.is_active !== false
-                              ? 'status-badge status-badge--success'
-                              : 'status-badge'
-                          }
-                        >
-                          <span>{u.is_active !== false ? 'Aktif' : 'Nonaktif'}</span>
-                        </span>
-                      </td>
-                      {canManageUsers && (
-                        <td>
-                          {(!isTargetSuper || isSuperAdmin) && (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-compact"
-                              disabled={busyAction === `user-${u.id}`}
-                              onClick={() => void handleToggleUserActive(u)}
-                            >
-                              {u.is_active !== false ? 'Nonaktifkan' : 'Aktifkan'}
-                            </button>
-                          )}
-                        </td>
-                      )}
+        ) : moduleMode === 'roles' ? (
+          allowedAccessSections.length === 0 ? (
+            <div className="empty-state" style={{ marginTop: 20 }}>
+              <strong>Akses ditolak</strong>
+              <p>Akun Anda tidak memiliki izin untuk mengakses bagian administrasi ini.</p>
+            </div>
+          ) : accessSection === 'usage' ? (
+            <div style={{ marginTop: 20, display: 'grid', gap: 18 }}>
+              <div className="summary-ledger-strip" aria-label="Ringkasan penggunaan akses">
+                <div className="summary-ledger-cell">
+                  <span className="summary-ledger-label">Peran Sesi Saat Ini</span>
+                  <span className="summary-ledger-value" style={{ fontSize: '1.125rem' }}>
+                    {roles.length > 0
+                      ? roles.map((r) => formatRoleLabel(r)).join(', ')
+                      : 'Pengguna'}
+                  </span>
+                </div>
+                {canViewOrgs && (
+                  <div className="summary-ledger-cell">
+                    <span className="summary-ledger-label">Organisasi Terdaftar</span>
+                    <span className="summary-ledger-value">{formatNumberId(orgs.length)}</span>
+                  </div>
+                )}
+                {canViewUsers && (
+                  <div className="summary-ledger-cell">
+                    <span className="summary-ledger-label">Pengguna Aktif</span>
+                    <span className="summary-ledger-value">
+                      {formatNumberId(activeUsersCount)}{' '}
+                      <span className="text-sm text-secondary" style={{ fontWeight: 400 }}>
+                        dari {formatNumberId(users.length)}
+                      </span>
+                    </span>
+                  </div>
+                )}
+                {canViewRoles && (
+                  <div className="summary-ledger-cell">
+                    <span className="summary-ledger-label">Definisi Peran</span>
+                    <span className="summary-ledger-value">
+                      {formatNumberId(rolesList.length)}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="card-raised" style={{ display: 'grid', gap: 6 }}>
+                <strong className="text-sm">Cakupan Akses &amp; Izin Aktif</strong>
+                <p className="text-sm text-secondary">{describeRoleScope(roles)}</p>
+                <p className="text-sm text-secondary">
+                  Akun masuk: <strong>{user?.name || '—'}</strong> ({user?.email || '—'}) •{' '}
+                  {isSuperAdmin
+                    ? 'Seluruh izin administrasi aktif (Super Administrator).'
+                    : `${formatNumberId(permissions.length)} izin operasional aktif.`}
+                </p>
+              </div>
+            </div>
+          ) : accessSection === 'organizations' ? (
+            !canViewOrgs ? (
+              <div className="empty-state" style={{ marginTop: 20 }}>
+                <strong>Akses ditolak</strong>
+                <p>Anda tidak memiliki izin untuk melihat daftar organisasi.</p>
+              </div>
+            ) : orgs.length === 0 ? (
+              <div className="empty-state" style={{ marginTop: 20 }}>
+                <strong>Belum ada data organisasi untuk ditampilkan.</strong>
+              </div>
+            ) : (
+              <div
+                className="table-wrap"
+                tabIndex={0}
+                role="region"
+                aria-label="Daftar organisasi"
+                style={{ marginTop: 20 }}
+              >
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Nama Organisasi</th>
+                      <th scope="col">Kode</th>
+                      <th scope="col">Alamat</th>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        ) : tab === 'organizations' ? (
-          <div
-            className="table-wrap"
-            tabIndex={0}
-            role="region"
-            aria-label="Daftar organisasi"
-            style={{ marginTop: 20 }}
-          >
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Nama Organisasi</th>
-                  <th>Kode</th>
-                  <th>Alamat</th>
-                </tr>
-              </thead>
-              <tbody>
-                {orgs.map((o) => (
-                  <tr key={o.id}>
-                    <td>
-                      <strong>{o.name}</strong>
-                    </td>
-                    <td>{o.code || '-'}</td>
-                    <td>{o.address || 'Belum tersedia'}</td>
+                  </thead>
+                  <tbody>
+                    {orgs.map((o) => (
+                      <tr key={o.id}>
+                        <td>
+                          <strong>{o.name}</strong>
+                        </td>
+                        <td>{o.code ? <span className="inline-code">{o.code}</span> : '—'}</td>
+                        <td>{o.address || 'Belum tersedia'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          ) : accessSection === 'users' ? (
+            !canViewUsers ? (
+              <div className="empty-state" style={{ marginTop: 20 }}>
+                <strong>Akses ditolak</strong>
+                <p>Anda tidak memiliki izin untuk melihat daftar pengguna.</p>
+              </div>
+            ) : users.length === 0 ? (
+              <div className="empty-state" style={{ marginTop: 20 }}>
+                <strong>Belum ada pengguna yang cocok.</strong>
+              </div>
+            ) : (
+              <div
+                className="table-wrap"
+                tabIndex={0}
+                role="region"
+                aria-label="Daftar pengguna"
+                style={{ marginTop: 20 }}
+              >
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Nama</th>
+                      <th scope="col">Email</th>
+                      <th scope="col">Peran</th>
+                      <th scope="col">Status</th>
+                      {canManageUsers && <th scope="col">Aksi</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {users.map((u) => {
+                      const rawRoles = (u.roles ?? []).map((r) =>
+                        typeof r === 'string' ? r : r.name,
+                      );
+                      const isTargetSuper = rawRoles.includes('super_admin');
+                      const roleNames = rawRoles.map((r) => formatRoleLabel(r)).join(', ');
+                      return (
+                        <tr key={u.id}>
+                          <td>
+                            <strong>{u.name}</strong>
+                          </td>
+                          <td>{u.email}</td>
+                          <td>{roleNames || '—'}</td>
+                          <td>
+                            <span
+                              className={
+                                u.is_active !== false
+                                  ? 'status-badge status-badge--success'
+                                  : 'status-badge'
+                              }
+                            >
+                              <span aria-hidden="true">
+                                {u.is_active !== false ? '✓' : '○'}
+                              </span>
+                              <span>{u.is_active !== false ? 'Aktif' : 'Nonaktif'}</span>
+                            </span>
+                          </td>
+                          {canManageUsers && (
+                            <td>
+                              {(!isTargetSuper || isSuperAdmin) && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-compact"
+                                  disabled={busyAction === `user-${u.id}`}
+                                  onClick={() => void handleToggleUserActive(u)}
+                                >
+                                  {u.is_active !== false ? 'Nonaktifkan' : 'Aktifkan'}
+                                </button>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )
+          ) : !canViewRoles ? (
+            <div className="empty-state" style={{ marginTop: 20 }}>
+              <strong>Akses ditolak</strong>
+              <p>Anda tidak memiliki izin untuk melihat definisi peran dan izin.</p>
+            </div>
+          ) : (
+            <div
+              className="table-wrap"
+              tabIndex={0}
+              role="region"
+              aria-label="Daftar peran dan izin"
+              style={{ marginTop: 20 }}
+            >
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Peran</th>
+                    <th scope="col">Deskripsi</th>
+                    <th scope="col">Jumlah Izin</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : tab === 'roles' ? (
-          <div
-            className="table-wrap"
-            tabIndex={0}
-            role="region"
-            aria-label="Daftar peran"
-            style={{ marginTop: 20 }}
-          >
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Peran</th>
-                  <th>Deskripsi</th>
-                  <th>Jumlah Izin</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rolesList.map((r) => (
-                  <tr key={r.id}>
-                    <td>
-                      <strong>{formatRoleLabel(r.name)}</strong>
-                    </td>
-                    <td>{r.description || '-'}</td>
-                    <td>{formatNumberId(r.permissions?.length ?? 0)} izin</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : tab === 'sync' ? (
-          syncLogs.length === 0 ? (
+                </thead>
+                <tbody>
+                  {rolesList.map((r) => (
+                    <tr key={r.id}>
+                      <td>
+                        <strong>{formatRoleLabel(r.name)}</strong>
+                      </td>
+                      <td>{r.description || '—'}</td>
+                      <td>{formatNumberId(r.permissions?.length ?? 0)} izin</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
+        ) : moduleMode === 'sync' ? (
+          !canViewSync ? (
+            <div className="empty-state" style={{ marginTop: 20 }}>
+              <strong>Akses ditolak</strong>
+              <p>Anda tidak memiliki izin untuk melihat log sinkronisasi mobile.</p>
+            </div>
+          ) : syncLogs.length === 0 ? (
             <div className="empty-state" style={{ marginTop: 20 }}>
               <strong>Belum ada log sinkronisasi mobile</strong>
               <p>Operasi sinkronisasi dari aplikasi mobile lapangan akan tercatat di sini.</p>
@@ -562,11 +744,11 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Waktu</th>
-                    <th>Pengguna / Perangkat</th>
-                    <th>Objek</th>
-                    <th>Status</th>
-                    <th>Keterangan</th>
+                    <th scope="col">Waktu</th>
+                    <th scope="col">Pengguna / Perangkat</th>
+                    <th scope="col">Objek</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Keterangan</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -575,7 +757,7 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
                       <td>
                         {log.synced_at || log.created_at
                           ? formatDateId(log.synced_at || log.created_at || '')
-                          : '-'}
+                          : '—'}
                       </td>
                       <td>
                         <strong>{log.user?.name ?? 'Petugas'}</strong>
@@ -583,7 +765,7 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
                           <div className="text-sm text-secondary">{log.device_identifier}</div>
                         )}
                       </td>
-                      <td>{log.entity_type || '-'}</td>
+                      <td>{log.entity_type || '—'}</td>
                       <td>
                         <span
                           className={
@@ -594,6 +776,9 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
                                 : 'status-badge status-badge--error'
                           }
                         >
+                          <span aria-hidden="true">
+                            {log.sync_status === 'synced' ? '✓' : '!'}
+                          </span>
                           <span>
                             {log.sync_status === 'synced'
                               ? 'Tersinkron'
@@ -610,56 +795,62 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
               </table>
             </div>
           )
-        ) : tab === 'audit' ? (
-          <div
-            className="table-wrap"
-            tabIndex={0}
-            role="region"
-            aria-label="Audit log perubahan"
-            style={{ marginTop: 20 }}
-          >
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Waktu</th>
-                  <th>Pelaku</th>
-                  <th>Aksi</th>
-                  <th>Tabel / Objek</th>
-                  <th>Detail</th>
-                </tr>
-              </thead>
-              <tbody>
-                {audits.map((a) => (
-                  <tr key={String(a.id)}>
-                    <td>{a.created_at ? formatDateId(a.created_at) : '-'}</td>
-                    <td>{a.user?.name ?? 'Sistem'}</td>
-                    <td>
-                      <span className="status-badge">
-                        <span>{a.action}</span>
-                      </span>
-                    </td>
-                    <td>{a.table_name || a.auditable_type?.split('\\').pop() || '-'}</td>
-                    <td>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-compact"
-                        onClick={() => setSelectedAudit(a)}
-                      >
-                        Lihat perubahan
-                      </button>
-                    </td>
+        ) : moduleMode === 'audit' ? (
+          !canViewAudit ? (
+            <div className="empty-state" style={{ marginTop: 20 }}>
+              <strong>Akses ditolak</strong>
+              <p>Anda tidak memiliki izin untuk melihat Audit Log.</p>
+            </div>
+          ) : (
+            <div
+              className="table-wrap"
+              tabIndex={0}
+              role="region"
+              aria-label="Audit log perubahan"
+              style={{ marginTop: 20 }}
+            >
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Waktu</th>
+                    <th scope="col">Pelaku</th>
+                    <th scope="col">Aksi</th>
+                    <th scope="col">Tabel / Objek</th>
+                    <th scope="col">Detail</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {audits.map((a) => (
+                    <tr key={String(a.id)}>
+                      <td>{a.created_at ? formatDateId(a.created_at) : '—'}</td>
+                      <td>{a.user?.name ?? 'Sistem'}</td>
+                      <td>
+                        <span className="status-badge">
+                          <span>{a.action}</span>
+                        </span>
+                      </td>
+                      <td>{a.table_name || a.auditable_type?.split('\\').pop() || '—'}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-compact"
+                          onClick={() => setSelectedAudit(a)}
+                        >
+                          Lihat perubahan
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
         ) : !isSuperAdmin ? (
           <div className="empty-state" style={{ marginTop: 20 }}>
             <strong>Akses ditolak</strong>
             <p>Pusat Data Terhapus hanya dapat dilihat dan diakses oleh Super Administrator.</p>
           </div>
         ) : (
-          /* Super Admin Pusat Data Terhapus per PRD FR-TG-17..FR-TG-20 & Design Spec §5 */
           <div style={{ marginTop: 20, display: 'grid', gap: 16 }}>
             <div className="alert-box alert-box--neutral">
               <span>
@@ -684,12 +875,12 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>Jenis Objek</th>
-                      <th>Identitas</th>
-                      <th>Wilayah / Induk</th>
-                      <th>Dihapus Pada</th>
-                      <th>Status Ketergantungan</th>
-                      <th>Aksi</th>
+                      <th scope="col">Jenis Objek</th>
+                      <th scope="col">Identitas</th>
+                      <th scope="col">Wilayah / Induk</th>
+                      <th scope="col">Dihapus Pada</th>
+                      <th scope="col">Status Ketergantungan</th>
+                      <th scope="col">Aksi</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -745,11 +936,6 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
                               type="button"
                               className="btn btn-danger-outline btn-compact"
                               disabled={!item.can_force_delete || busyAction !== null}
-                              title={
-                                item.can_force_delete
-                                  ? 'Hapus permanen'
-                                  : 'Hapus data turunan terlebih dahulu'
-                              }
                               onClick={() => setConfirmPurgeItem(item)}
                             >
                               Hapus permanen
@@ -773,7 +959,7 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
         busy={savingUser}
         wide
       >
-        <h2 id="usr-add-title">Tambah Akun Pengguna</h2>
+        <h2 id="usr-add-title">Tambah Pengguna</h2>
         <p className="text-sm text-secondary">
           Perubahan peran menentukan kapabilitas akses portal dan API secara langsung.
         </p>
@@ -788,6 +974,7 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
               className="field-input"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
+              autoComplete="name"
               required
             />
           </div>
@@ -801,6 +988,7 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
               className="field-input"
               value={newEmail}
               onChange={(e) => setNewEmail(e.target.value)}
+              autoComplete="email"
               required
             />
           </div>
@@ -815,6 +1003,7 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
                 className="field-input"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
+                autoComplete="new-password"
                 minLength={8}
                 required
               />
@@ -829,7 +1018,7 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
                 value={newRoleName}
                 onChange={(e) => setNewRoleName(e.target.value)}
               >
-                <option value="petani">Pemilik / Pengelola Kebun</option>
+                <option value="petani">Petani / Pengelola Kebun</option>
                 <option value="tenaga_kerja">Tenaga Kerja Lapangan</option>
                 <option value="pemerintah_desa">Pemerintah Desa</option>
                 <option value="admin">Administrator</option>
@@ -854,6 +1043,68 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
       </ModalDialog>
 
       <ModalDialog
+        open={showOrgForm}
+        titleId="org-add-title"
+        onClose={() => setShowOrgForm(false)}
+        busy={savingOrg}
+        wide
+      >
+        <h2 id="org-add-title">Tambah Organisasi</h2>
+        <form onSubmit={handleCreateOrganization} className="auth-form">
+          <div className="field">
+            <label htmlFor="no-name" className="field-label">
+              Nama Organisasi
+            </label>
+            <input
+              id="no-name"
+              type="text"
+              className="field-input"
+              value={orgName}
+              onChange={(e) => setOrgName(e.target.value)}
+              required
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="no-code" className="field-label">
+              Kode Organisasi (Opsional)
+            </label>
+            <input
+              id="no-code"
+              type="text"
+              className="field-input"
+              value={orgCode}
+              onChange={(e) => setOrgCode(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="no-addr" className="field-label">
+              Alamat (Opsional)
+            </label>
+            <input
+              id="no-addr"
+              type="text"
+              className="field-input"
+              value={orgAddress}
+              onChange={(e) => setOrgAddress(e.target.value)}
+            />
+          </div>
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={savingOrg}
+              onClick={() => setShowOrgForm(false)}
+            >
+              Batal
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={savingOrg}>
+              {savingOrg ? 'Menyimpan…' : 'Simpan organisasi'}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      <ModalDialog
         open={Boolean(selectedAudit)}
         titleId="aud-detail-title"
         onClose={() => setSelectedAudit(null)}
@@ -862,7 +1113,7 @@ export function AdminPage({ searchQuery, onNavigate }: AdminPageProps) {
         <h2 id="aud-detail-title">Detail Audit Perubahan</h2>
         <p className="text-sm text-secondary">
           Aksi: <strong>{selectedAudit?.action}</strong> • Tabel:{' '}
-          <strong>{selectedAudit?.table_name || '-'}</strong> • Pelaku:{' '}
+          <strong>{selectedAudit?.table_name || '—'}</strong> • Pelaku:{' '}
           <strong>{selectedAudit?.user?.name ?? 'Sistem'}</strong>
         </p>
         <div className="form-grid-2">

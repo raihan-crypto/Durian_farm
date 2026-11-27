@@ -163,14 +163,25 @@ test('router parses landing, login, register, dashboard, territory, and public t
     gardenId: 'garden-123',
   });
   assert.deepEqual(parseRoute('/trees'), { page: 'trees' });
+  assert.deepEqual(parseRoute('/tree-measurements'), { page: 'treeMeasurements' });
   assert.deepEqual(parseRoute('/trees/tree-9'), { page: 'treeDetail', treeId: 'tree-9' });
   assert.deepEqual(parseRoute('/qr-codes'), { page: 'qrCodes' });
   assert.deepEqual(parseRoute('/varieties'), { page: 'varieties' });
   assert.deepEqual(parseRoute('/products'), { page: 'products' });
   assert.deepEqual(parseRoute('/activities'), { page: 'activities' });
+  assert.deepEqual(parseRoute('/activities/fertilization'), { page: 'activityFertilization' });
+  assert.deepEqual(parseRoute('/activities/spraying'), { page: 'activitySpraying' });
+  assert.deepEqual(parseRoute('/activities/flowering-fruit'), { page: 'activityFloweringFruit' });
   assert.deepEqual(parseRoute('/harvest'), { page: 'harvest' });
+  assert.deepEqual(parseRoute('/harvest/seasons'), { page: 'harvestSeasons' });
+  assert.deepEqual(parseRoute('/harvest/sessions'), { page: 'harvestSessions' });
   assert.deepEqual(parseRoute('/actors'), { page: 'actors' });
+  assert.deepEqual(parseRoute('/tenaga-kerja'), { page: 'legacyWorkers' });
   assert.deepEqual(parseRoute('/admin'), { page: 'admin' });
+  assert.deepEqual(parseRoute('/admin/roles'), { page: 'adminRoles' });
+  assert.deepEqual(parseRoute('/admin/audit'), { page: 'adminAudit' });
+  assert.deepEqual(parseRoute('/admin/sync'), { page: 'adminSync' });
+  assert.deepEqual(parseRoute('/admin/trash'), { page: 'adminTrash' });
   assert.deepEqual(parseRoute('/monitoring'), { page: 'monitoring' });
   assert.deepEqual(parseRoute('/t/ABC123'), { page: 'landing', qrToken: 'ABC123' });
   assert.deepEqual(parseRoute('/', '?token=XYZ999'), { page: 'landing', qrToken: 'XYZ999' });
@@ -227,6 +238,19 @@ test('router parses landing, login, register, dashboard, territory, and public t
   assert.equal(routeToPath({ page: 'gardenDetail', gardenId: 'garden-123' }), '/gardens/garden-123');
   assert.equal(routeToPath({ page: 'qrCodes' }), '/qr-codes');
   assert.equal(routeToPath({ page: 'products' }), '/products');
+  assert.equal(routeToPath({ page: 'treeMeasurements' }), '/tree-measurements');
+  assert.equal(routeToPath({ page: 'activityFertilization' }), '/activities/fertilization');
+  assert.equal(routeToPath({ page: 'activitySpraying' }), '/activities/spraying');
+  assert.equal(routeToPath({ page: 'activityFloweringFruit' }), '/activities/flowering-fruit');
+  assert.equal(routeToPath({ page: 'harvestSeasons' }), '/harvest/seasons');
+  assert.equal(routeToPath({ page: 'harvestSessions' }), '/harvest/sessions');
+  assert.equal(routeToPath({ page: 'adminRoles' }), '/admin/roles');
+  assert.equal(routeToPath({ page: 'adminAudit' }), '/admin/audit');
+  assert.equal(routeToPath({ page: 'adminSync' }), '/admin/sync');
+  assert.equal(routeToPath({ page: 'adminTrash' }), '/admin/trash');
+  assert.equal(routeToPath({ page: 'legacyWorkers' }), '/actors?type=tenaga_kerja');
+  assert.deepEqual(resolveEffectiveRoute({ page: 'legacyWorkers' }, true), { page: 'actors' });
+  assert.deepEqual(resolveEffectiveRoute({ page: 'legacyWorkers' }, false), { page: 'login' });
 });
 
 test('fetchTreeQrImageBlob sends Authorization header and returns Blob', async () => {

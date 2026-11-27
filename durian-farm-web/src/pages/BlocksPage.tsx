@@ -267,13 +267,6 @@ export function BlocksPage({ onNavigate }: BlocksPageProps) {
       activePage="blocks"
       breadcrumbTitle="Blok"
       onNavigate={onNavigate}
-      topbarActions={
-        canManage || canRequest ? (
-          <button type="button" className="btn btn-primary" onClick={openCreate}>
-            {canRequest ? 'Ajukan Blok Baru' : 'Tambah Blok'}
-          </button>
-        ) : undefined
-      }
     >
       <section className="card">
         <div className="page-header-row">
@@ -283,7 +276,7 @@ export function BlocksPage({ onNavigate }: BlocksPageProps) {
               Total {formatNumberId(pagination.total)} blok pada cakupan wilayah Anda.
             </p>
           </div>
-          <div className="toolbar-controls">
+          <div className="page-header-actions">
             <select
               aria-label="Filter berdasarkan desa"
               className="field-input filter-select"
@@ -309,6 +302,12 @@ export function BlocksPage({ onNavigate }: BlocksPageProps) {
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari nama atau kode blok…"
             />
+
+            {(canManage || canRequest) && (
+              <button type="button" className="btn btn-primary" onClick={openCreate}>
+                {canRequest ? 'Ajukan Blok Baru' : 'Tambah Blok'}
+              </button>
+            )}
           </div>
         </div>
 

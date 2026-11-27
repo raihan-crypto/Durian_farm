@@ -73,6 +73,8 @@ export interface ListQueryParams {
   tree_id?: string;
   variety_id?: string;
   category_id?: string;
+  season_id?: string;
+  session_id?: string;
   status?: string;
   role?: string;
   is_active?: boolean | string;

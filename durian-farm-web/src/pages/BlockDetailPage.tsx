@@ -230,15 +230,6 @@ export function BlockDetailPage({ blockId, onNavigate }: BlockDetailPageProps) {
       activePage="blocks"
       breadcrumbTitle={block ? `Blok / ${block.name}` : 'Detail Blok'}
       onNavigate={onNavigate}
-      topbarActions={
-        <button
-          type="button"
-          className="btn btn-secondary"
-          onClick={() => onNavigate(ROUTES.blocks)}
-        >
-          ← Daftar Blok
-        </button>
-      }
     >
       {feedback && (
         <div className="alert-box alert-box--info" role="status">
@@ -431,13 +422,6 @@ export function BlockDetailPage({ blockId, onNavigate }: BlockDetailPageProps) {
                   Pilih nama kebun atau tekan Lihat detail untuk meninjau pohon, aktivitas, dan hasil panen.
                 </p>
               </div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-compact"
-                onClick={() => onNavigate(ROUTES.gardens)}
-              >
-                Kelola semua kebun
-              </button>
             </div>
 
             {gardens.length === 0 ? (

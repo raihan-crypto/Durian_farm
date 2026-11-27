@@ -1,4 +1,16 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { env } from '../config/env';
 import { ROUTES } from '../router';
@@ -33,6 +45,7 @@ import {
   UserCheckIcon,
   UsersIcon,
 } from './Icons';
+import { ModalDialog } from './ModalDialog';
 import { ThemeSwitcher } from './ThemeSwitcher';
 
 export type AdminNavKey =
@@ -67,7 +80,6 @@ interface AdminLayoutProps {
   activePage: AdminNavKey;
   breadcrumbTitle: string;
   onNavigate: (path: string) => void;
-  topbarActions?: ReactNode;
   children: ReactNode;
 }
 
@@ -85,6 +97,12 @@ interface SidebarGroup {
   title: string;
   items: SidebarLeafItem[];
 }
+
+interface WorkspaceShellContextValue {
+  syncPageChrome: (activePage: AdminNavKey, breadcrumbTitle: string) => void;
+}
+
+const WorkspaceShellContext = createContext<WorkspaceShellContextValue | null>(null);
 
 const SIDEBAR_COLLAPSE_STORAGE_KEY = 'durian_farm_sidebar_collapsed';
 const SIDEBAR_ACCORDION_STORAGE_KEY = 'durian_farm_sidebar_open_groups_v1';
@@ -150,7 +168,6 @@ function renderNavIcon(key: AdminNavKey) {
       return <HarvestScaleIcon size={17} />;
     case 'admin':
     case 'admin-users':
-      return <UsersIcon size={17} />;
     case 'admin-roles':
       return <ShieldCheckIcon size={17} />;
     case 'qrCodes':
@@ -169,42 +186,85 @@ function isItemActive(item: SidebarLeafItem, activePage: AdminNavKey): boolean {
   return Boolean(item.matchKeys?.includes(activePage));
 }
 
-export function AdminLayout({
-  activePage,
-  breadcrumbTitle,
+function isPlainLeftClick(e: MouseEvent<HTMLAnchorElement>): boolean {
+  return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+}
+
+interface WorkspaceShellProps {
+  initialActivePage?: AdminNavKey;
+  initialBreadcrumbTitle?: string;
+  onNavigate: (path: string) => void;
+  children: ReactNode;
+}
+
+/**
+ * Persistent Authenticated Shell per PRD_WEB_UI_NAVIGATION_AND_MINOR_IMPROVEMENTS (FR-NAV-01..FR-NAV-15):
+ * - Mounted once across authenticated route transitions so the sidebar never remounts or resets scroll.
+ * - Independent scroll container on .sidebar-nav with scrollIntoView({ block: 'nearest', behavior: 'instant' })
+ *   applied ONLY when an activated route item lies outside the visible sidebar viewport.
+ * - Route destinations use semantic <a href> links; group accordions use <button aria-expanded>.
+ * - Global topbar holds ONLY mobile drawer toggle, Breadcrumb, and ThemeSwitcher (never entity create buttons).
+ */
+export function WorkspaceShell({
+  initialActivePage = 'dashboard',
+  initialBreadcrumbTitle = 'Dashboard',
   onNavigate,
-  topbarActions,
   children,
-}: AdminLayoutProps) {
+}: WorkspaceShellProps) {
   const { user, roles, permissions, logout } = useAuth();
   const baseAccordionId = useId();
+
+  const [activePage, setActivePage] = useState<AdminNavKey>(initialActivePage);
+  const [breadcrumbTitle, setBreadcrumbTitle] = useState<string>(initialBreadcrumbTitle);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return window.localStorage.getItem(SIDEBAR_COLLAPSE_STORAGE_KEY) === '1';
   });
-  const [openGroups, setOpenGroups] = useState<Record<SidebarGroupId, boolean>>(loadStoredOpenGroups);
+  const [openGroups, setOpenGroups] = useState<Record<SidebarGroupId, boolean>>(
+    loadStoredOpenGroups,
+  );
   const sidebarNavRef = useRef<HTMLElement | null>(null);
   const [showLogoutDialog, setShowLogoutDialog] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+
+  const syncPageChrome = useCallback((nextPage: AdminNavKey, nextBreadcrumb: string) => {
+    setActivePage((prev) => (prev === nextPage ? prev : nextPage));
+    setBreadcrumbTitle((prev) => (prev === nextBreadcrumb ? prev : nextBreadcrumb));
+  }, []);
+
+  const contextValue = useMemo<WorkspaceShellContextValue>(
+    () => ({ syncPageChrome }),
+    [syncPageChrome],
+  );
+
+  // Update SPA document title on route/breadcrumb change
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.title = `${breadcrumbTitle} | ${env.appName}`;
+    }
+  }, [breadcrumbTitle]);
 
   const isSuperAdmin = roles.includes('super_admin');
   const isAdmin = isSuperAdmin || roles.includes('admin');
   const isOwner = !isAdmin && (roles.includes('petani') || roles.includes('owner'));
   const isVillageGov = !isAdmin && roles.includes('pemerintah_desa');
   const isFieldWorker =
-    !isAdmin && !isOwner && !isVillageGov && (roles.includes('tenaga_kerja') || roles.includes('farmer'));
+    !isAdmin &&
+    !isOwner &&
+    !isVillageGov &&
+    (roles.includes('tenaga_kerja') || roles.includes('farmer'));
 
   const hasPermission = useCallback(
     (perm: string) => isSuperAdmin || permissions.includes(perm),
     [isSuperAdmin, permissions],
   );
 
-  // Build exact 5 accordion groups per PRD_WEB_SIDEBAR_DASHBOARD_REDESIGN §5.1 & Design Spec §2.1
+  // Target 5-group sidebar mapping per PRD_WEB_UI_NAVIGATION_AND_MINOR_IMPROVEMENTS §6
   const sidebarGroups: SidebarGroup[] = useMemo(() => {
     const groups: SidebarGroup[] = [];
 
-    // 1. Wilayah & Kepemilikan: Tenaga Kerja remains a view within the Petani page.
+    // 1. Wilayah & Kepemilikan: Desa; Blok; Kebun; Petani (memuat pilihan Petani & Tenaga Kerja)
     const territoryItems: SidebarLeafItem[] = [];
     if (hasPermission('territory.view')) {
       territoryItems.push(
@@ -214,14 +274,12 @@ export function AdminLayout({
       );
     }
     if (hasPermission('ownership.view')) {
-      territoryItems.push(
-        {
-          key: 'actors-petani',
-          matchKeys: ['actors-tenaga-kerja'],
-          label: 'Petani',
-          path: ROUTES.actors,
-        },
-      );
+      territoryItems.push({
+        key: 'actors-petani',
+        matchKeys: ['actors', 'actors-tenaga-kerja'],
+        label: 'Petani',
+        path: ROUTES.actors,
+      });
     }
     if (territoryItems.length > 0) {
       groups.push({
@@ -243,7 +301,7 @@ export function AdminLayout({
       treeItems.push({
         key: 'tree-measurements',
         label: 'Pengukuran Pohon',
-        path: `${ROUTES.trees}?view=measurements`,
+        path: ROUTES.treeMeasurements,
       });
     }
     if (treeItems.length > 0) {
@@ -254,12 +312,12 @@ export function AdminLayout({
       });
     }
 
-    // 3. Produk & Aktivitas: Produk Pertanian (Pupuk); Pemupukan; Penyemprotan; Pembungaan & Perkembangan Buah
+    // 3. Produk & Aktivitas: Produk Pertanian; Pemupukan; Penyemprotan; Pembungaan & Perkembangan Buah
     const activityItems: SidebarLeafItem[] = [];
     if (hasPermission('products.view')) {
       activityItems.push({
         key: 'products',
-        label: 'Produk Pertanian (Pupuk)',
+        label: 'Produk Pertanian',
         path: ROUTES.products,
       });
     }
@@ -269,17 +327,17 @@ export function AdminLayout({
           key: 'act-fertilization',
           matchKeys: ['activities'],
           label: 'Pemupukan',
-          path: `${ROUTES.activities}?type=fertilization`,
+          path: ROUTES.activityFertilization,
         },
         {
           key: 'act-spraying',
           label: 'Penyemprotan',
-          path: `${ROUTES.activities}?type=spraying`,
+          path: ROUTES.activitySpraying,
         },
         {
           key: 'act-flowering-fruit',
           label: 'Pembungaan & Perkembangan Buah',
-          path: `${ROUTES.activities}?type=flowering_fruit`,
+          path: ROUTES.activityFloweringFruit,
         },
       );
     }
@@ -291,35 +349,42 @@ export function AdminLayout({
       });
     }
 
-    // 4. Panen: Musim Panen; Sesi Panen (memuat Data Hasil Panen)
+    // 4. Panen: Musim Panen; Sesi Panen
     if (hasPermission('harvest.view') || hasPermission('reports.view')) {
+      const harvestItems: SidebarLeafItem[] = [];
+      if (hasPermission('harvest.view')) {
+        harvestItems.push({
+          key: 'harvest-seasons',
+          label: 'Musim Panen',
+          path: ROUTES.harvestSeasons,
+        });
+      }
+      harvestItems.push({
+        key: 'harvest-sessions',
+        matchKeys: ['harvest'],
+        label: 'Sesi Panen',
+        path: ROUTES.harvestSessions,
+      });
       groups.push({
         id: 'harvest',
         title: 'Panen',
-        items: [
-          {
-            key: 'harvest-seasons',
-            label: 'Musim Panen',
-            path: `${ROUTES.harvest}?tab=seasons`,
-          },
-          {
-            key: 'harvest-sessions',
-            matchKeys: ['harvest'],
-            label: 'Sesi Panen',
-            path: `${ROUTES.harvest}?tab=sessions`,
-          },
-        ],
+        items: harvestItems,
       });
     }
 
-    // 5. Sistem & Audit: one access-administration entry; audit tools remain distinct.
+    // 5. Sistem & Audit: Role & Permission; Pusat QR Code; Audit Log; Log Sinkronisasi; Pusat Data Terhapus
     const systemItems: SidebarLeafItem[] = [];
-    if (hasPermission('users.view') || hasPermission('organizations.view') || hasPermission('roles.view')) {
+    if (
+      hasPermission('users.view') ||
+      hasPermission('users.manage') ||
+      hasPermission('organizations.view') ||
+      hasPermission('roles.view')
+    ) {
       systemItems.push({
         key: 'admin-roles',
-        matchKeys: ['admin-users'],
+        matchKeys: ['admin', 'admin-users'],
         label: 'Role & Permission',
-        path: `${ROUTES.admin}?tab=roles`,
+        path: ROUTES.adminRoles,
       });
     }
     if (hasPermission('trees.view')) {
@@ -333,21 +398,21 @@ export function AdminLayout({
       systemItems.push({
         key: 'admin-audit',
         label: 'Audit Log',
-        path: `${ROUTES.admin}?tab=audit`,
+        path: ROUTES.adminAudit,
       });
     }
     if (hasPermission('audit.view') || (isAdmin && hasPermission('sync.access'))) {
       systemItems.push({
         key: 'admin-sync',
         label: 'Log Sinkronisasi',
-        path: `${ROUTES.admin}?tab=sync`,
+        path: ROUTES.adminSync,
       });
     }
     if (isSuperAdmin) {
       systemItems.push({
         key: 'admin-trash',
         label: 'Pusat Data Terhapus',
-        path: `${ROUTES.admin}?tab=trash`,
+        path: ROUTES.adminTrash,
       });
     }
     if (systemItems.length > 0) {
@@ -361,13 +426,17 @@ export function AdminLayout({
     return groups;
   }, [hasPermission, isAdmin, isSuperAdmin]);
 
+  // Restore saved sidebar scroll position once on initial shell mount
   useLayoutEffect(() => {
     const nav = sidebarNavRef.current;
     if (!nav || typeof window === 'undefined') return;
     try {
-      nav.scrollTop = Number(window.sessionStorage.getItem(SIDEBAR_SCROLL_STORAGE_KEY) || 0);
+      const saved = Number(window.sessionStorage.getItem(SIDEBAR_SCROLL_STORAGE_KEY) || 0);
+      if (Number.isFinite(saved) && saved > 0) {
+        nav.scrollTop = saved;
+      }
     } catch {
-      // Sidebar state remains usable when browser storage is unavailable.
+      // Ignore storage errors
     }
   }, []);
 
@@ -377,30 +446,43 @@ export function AdminLayout({
     try {
       window.sessionStorage.setItem(SIDEBAR_SCROLL_STORAGE_KEY, String(nav.scrollTop));
     } catch {
-      // Scroll persistence is an enhancement, not a navigation requirement.
+      // Ignore storage errors
     }
   }
 
-  // Auto-open the parent accordion group whenever activePage changes (direct link / refresh / navigation)
-  useEffect(() => {
+  // Auto-open parent accordion group on direct link / Back / Forward, and bring active item into view ONLY if clipped
+  useLayoutEffect(() => {
     const activeGroup = sidebarGroups.find((g) =>
       g.items.some((it) => isItemActive(it, activePage)),
     );
-    if (!activeGroup) return;
-
-    setOpenGroups((prev) => {
-      if (prev[activeGroup.id]) return prev;
-      const next = { ...prev, [activeGroup.id]: true };
-      if (typeof window !== 'undefined') {
-        try {
-          window.localStorage.setItem(SIDEBAR_ACCORDION_STORAGE_KEY, JSON.stringify(next));
-        } catch {
-          // Ignore storage error
+    if (activeGroup && !openGroups[activeGroup.id]) {
+      setOpenGroups((prev) => {
+        if (prev[activeGroup.id]) return prev;
+        const next = { ...prev, [activeGroup.id]: true };
+        if (typeof window !== 'undefined') {
+          try {
+            window.localStorage.setItem(SIDEBAR_ACCORDION_STORAGE_KEY, JSON.stringify(next));
+          } catch {
+            // Ignore storage errors
+          }
         }
-      }
-      return next;
-    });
-  }, [activePage, sidebarGroups]);
+        return next;
+      });
+      return;
+    }
+
+    const nav = sidebarNavRef.current;
+    if (!nav) return;
+    const activeLink = nav.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!activeLink) return;
+
+    const navRect = nav.getBoundingClientRect();
+    const itemRect = activeLink.getBoundingClientRect();
+    if (navRect.height > 0 && (itemRect.top < navRect.top || itemRect.bottom > navRect.bottom)) {
+      activeLink.scrollIntoView({ block: 'nearest', behavior: 'instant' as ScrollBehavior });
+      persistSidebarScroll();
+    }
+  }, [activePage, sidebarGroups, openGroups]);
 
   function toggleGroup(id: SidebarGroupId) {
     setOpenGroups((prev) => {
@@ -409,7 +491,7 @@ export function AdminLayout({
         try {
           window.localStorage.setItem(SIDEBAR_ACCORDION_STORAGE_KEY, JSON.stringify(next));
         } catch {
-          // Ignore storage error
+          // Ignore storage errors
         }
       }
       return next;
@@ -420,28 +502,39 @@ export function AdminLayout({
     setSidebarCollapsed((prev) => {
       const next = !prev;
       if (typeof window !== 'undefined') {
-        window.localStorage.setItem(SIDEBAR_COLLAPSE_STORAGE_KEY, next ? '1' : '0');
+        try {
+          window.localStorage.setItem(SIDEBAR_COLLAPSE_STORAGE_KEY, next ? '1' : '0');
+        } catch {
+          // Ignore storage errors
+        }
       }
       return next;
     });
   }
 
-  // Escape closes mobile drawer or logout dialog (Design Spec §2.3)
+  function handleRouteLinkClick(e: MouseEvent<HTMLAnchorElement>, path: string) {
+    if (!isPlainLeftClick(e)) {
+      return;
+    }
+    e.preventDefault();
+    persistSidebarScroll();
+    setSidebarOpen(false);
+    onNavigate(path);
+  }
+
+  // Escape closes mobile drawer
   useEffect(() => {
-    if (!showLogoutDialog && !sidebarOpen) {
+    if (!sidebarOpen) {
       return;
     }
     function handleKeyDown(e: KeyboardEvent) {
-      if (e.key !== 'Escape') return;
-      if (showLogoutDialog && !loggingOut) {
-        setShowLogoutDialog(false);
-      } else if (sidebarOpen) {
+      if (e.key === 'Escape') {
         setSidebarOpen(false);
       }
     }
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showLogoutDialog, loggingOut, sidebarOpen]);
+  }, [sidebarOpen]);
 
   async function confirmLogout() {
     setLoggingOut(true);
@@ -455,7 +548,7 @@ export function AdminLayout({
   }
 
   const portalSubtitle = isOwner
-    ? 'Pemilik Kebun'
+    ? 'Petani / Pengelola Kebun'
     : isVillageGov
       ? 'Pemerintah Desa'
       : isFieldWorker
@@ -468,318 +561,319 @@ export function AdminLayout({
   const isDashboardActive = activePage === 'dashboard';
 
   return (
-    <div className={layoutClassName}>
-      <a href="#workspace-main" className="skip-link">
-        Langsung ke konten utama
-      </a>
+    <WorkspaceShellContext.Provider value={contextValue}>
+      <div className={layoutClassName}>
+        <a href="#workspace-main" className="skip-link">
+          Langsung ke konten utama
+        </a>
 
-      <div
-        className={sidebarOpen ? 'sidebar-scrim is-open' : 'sidebar-scrim'}
-        onClick={() => setSidebarOpen(false)}
-        aria-hidden="true"
-      />
+        <div
+          className={sidebarOpen ? 'sidebar-scrim is-open' : 'sidebar-scrim'}
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
 
-      <aside
-        className={sidebarOpen ? 'admin-sidebar is-open' : 'admin-sidebar'}
-        aria-label="Navigasi portal perkebunan"
-      >
-        <div className="sidebar-header">
-          <a
-            href={ROUTES.landing}
-            className="brand"
-            title={`${env.appName} — ${portalSubtitle}`}
-            onClick={(e) => {
-              e.preventDefault();
-              setSidebarOpen(false);
-              onNavigate(ROUTES.landing);
-            }}
-          >
-            <span className="brand-mark">
-              <LeafMarkIcon size={18} />
-            </span>
-            {!sidebarCollapsed && (
-              <span className="brand-copy">
-                <span className="brand-name">{env.appName}</span>
-                <span className="brand-sub">{portalSubtitle}</span>
-              </span>
-            )}
-          </a>
-          <button
-            type="button"
-            className="sidebar-icon-btn sidebar-collapse-btn"
-            aria-label={sidebarCollapsed ? 'Perluas sidebar navigasi' : 'Ciutkan sidebar navigasi'}
-            title={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
-            onClick={toggleDesktopCollapse}
-          >
-            <SidebarCollapseIcon size={17} collapsed={sidebarCollapsed} />
-          </button>
-          <button
-            type="button"
-            className="sidebar-icon-btn sidebar-close"
-            aria-label="Tutup menu navigasi"
-            onClick={() => setSidebarOpen(false)}
-          >
-            <CloseXIcon size={18} />
-          </button>
-        </div>
-
-        <nav
-          ref={sidebarNavRef}
-          className="sidebar-nav"
-          aria-label="Menu utama"
-          onScroll={persistSidebarScroll}
+        <aside
+          className={sidebarOpen ? 'admin-sidebar is-open' : 'admin-sidebar'}
+          aria-label="Portal perkebunan"
         >
-          {/* Direct top-level link: Dashboard (not an accordion group) */}
-          <div className="sidebar-direct-top">
+          <div className="sidebar-header">
+            <a
+              href={ROUTES.landing}
+              className="brand"
+              onClick={(e) => handleRouteLinkClick(e, ROUTES.landing)}
+            >
+              <span className="brand-mark">
+                <LeafMarkIcon size={18} />
+              </span>
+              {!sidebarCollapsed && (
+                <span className="brand-copy">
+                  <span className="brand-name">{env.appName}</span>
+                  <span className="brand-sub">{portalSubtitle}</span>
+                </span>
+              )}
+              {sidebarCollapsed && <span className="sr-only">{env.appName}</span>}
+            </a>
             <button
               type="button"
-              className={isDashboardActive ? 'sidebar-item is-active' : 'sidebar-item'}
-              aria-current={isDashboardActive ? 'page' : undefined}
-              title={sidebarCollapsed ? 'Dashboard' : undefined}
-              onClick={() => {
-                setSidebarOpen(false);
-                onNavigate(ROUTES.dashboard);
-              }}
+              className="sidebar-icon-btn sidebar-collapse-btn"
+              aria-label={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
+              onClick={toggleDesktopCollapse}
             >
-              <span className="sidebar-item-icon">
-                <DashboardIcon size={17} />
-              </span>
-              {!sidebarCollapsed && <span className="sidebar-item-label">Dashboard</span>}
-              {sidebarCollapsed && <span className="sr-only">Dashboard</span>}
+              <SidebarCollapseIcon size={17} collapsed={sidebarCollapsed} />
+            </button>
+            <button
+              type="button"
+              className="sidebar-icon-btn sidebar-close"
+              aria-label="Tutup menu"
+              onClick={() => setSidebarOpen(false)}
+            >
+              <CloseXIcon size={18} />
             </button>
           </div>
 
-          {/* 5 Accessible Accordion Groups */}
-          {sidebarGroups.map((group) => {
-            const isExpanded = openGroups[group.id];
-            const hasActiveChild = group.items.some((it) => isItemActive(it, activePage));
-            const panelId = `${baseAccordionId}-group-${group.id}`;
+          <nav
+            ref={sidebarNavRef}
+            className="sidebar-nav"
+            aria-label="Menu utama"
+            onScroll={persistSidebarScroll}
+          >
+            {/* Direct top-level link: Dashboard */}
+            <div className="sidebar-direct-top">
+              <a
+                href={ROUTES.dashboard}
+                className={isDashboardActive ? 'sidebar-item is-active' : 'sidebar-item'}
+                aria-current={isDashboardActive ? 'page' : undefined}
+                onClick={(e) => handleRouteLinkClick(e, ROUTES.dashboard)}
+              >
+                <span className="sidebar-item-icon">
+                  <DashboardIcon size={17} />
+                </span>
+                {!sidebarCollapsed && <span className="sidebar-item-label">Dashboard</span>}
+                {sidebarCollapsed && <span className="sr-only">Dashboard</span>}
+              </a>
+            </div>
 
-            if (sidebarCollapsed) {
+            {/* 5 Accessible Accordion Groups */}
+            {sidebarGroups.map((group) => {
+              const isExpanded = openGroups[group.id];
+              const hasActiveChild = group.items.some((it) => isItemActive(it, activePage));
+              const panelId = `${baseAccordionId}-group-${group.id}`;
+
+              if (sidebarCollapsed) {
+                return (
+                  <div key={group.id} className="sidebar-group sidebar-group--collapsed">
+                    <div
+                      className="sidebar-collapsed-sep"
+                      role="separator"
+                      aria-label={group.title}
+                    />
+                    <ul className="sidebar-list">
+                      {group.items.map((item) => {
+                        const isActive = isItemActive(item, activePage);
+                        return (
+                          <li key={item.key}>
+                            <a
+                              href={item.path}
+                              className={isActive ? 'sidebar-item is-active' : 'sidebar-item'}
+                              aria-current={isActive ? 'page' : undefined}
+                              aria-label={item.label}
+                              onClick={(e) => handleRouteLinkClick(e, item.path)}
+                            >
+                              <span className="sidebar-item-icon">{renderNavIcon(item.key)}</span>
+                              <span className="sr-only">{item.label}</span>
+                            </a>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                );
+              }
+
               return (
-                <div key={group.id} className="sidebar-group sidebar-group--collapsed">
-                  <div className="sidebar-collapsed-sep" role="separator" aria-label={group.title} />
-                  <ul className="sidebar-list">
+                <div key={group.id} className="sidebar-group">
+                  <button
+                    type="button"
+                    className={
+                      hasActiveChild && !isExpanded
+                        ? 'sidebar-accordion-trigger has-active-child'
+                        : 'sidebar-accordion-trigger'
+                    }
+                    aria-expanded={isExpanded}
+                    aria-controls={panelId}
+                    onClick={() => toggleGroup(group.id)}
+                  >
+                    <span className="sidebar-accordion-label">
+                      <span>{group.title}</span>
+                      {hasActiveChild && !isExpanded && (
+                        <>
+                          <span className="sidebar-active-dot" aria-hidden="true" />
+                          <span className="sr-only">(berisi halaman aktif)</span>
+                        </>
+                      )}
+                    </span>
+                    <span
+                      className={isExpanded ? 'sidebar-chevron is-open' : 'sidebar-chevron'}
+                      aria-hidden="true"
+                    >
+                      <ChevronDownIcon size={14} />
+                    </span>
+                  </button>
+
+                  <ul id={panelId} className="sidebar-list sidebar-sublist" hidden={!isExpanded}>
                     {group.items.map((item) => {
                       const isActive = isItemActive(item, activePage);
                       return (
                         <li key={item.key}>
-                          <button
-                            type="button"
+                          <a
+                            href={item.path}
                             className={isActive ? 'sidebar-item is-active' : 'sidebar-item'}
                             aria-current={isActive ? 'page' : undefined}
-                            title={`${group.title} — ${item.label}`}
-                            onClick={() => {
-                              setSidebarOpen(false);
-                              onNavigate(item.path);
-                            }}
+                            onClick={(e) => handleRouteLinkClick(e, item.path)}
                           >
                             <span className="sidebar-item-icon">{renderNavIcon(item.key)}</span>
-                            <span className="sr-only">{item.label}</span>
-                          </button>
+                            <span className="sidebar-item-label">{item.label}</span>
+                          </a>
                         </li>
                       );
                     })}
                   </ul>
                 </div>
               );
-            }
+            })}
+          </nav>
 
-            return (
-              <div key={group.id} className="sidebar-group">
-                <button
-                  type="button"
-                  className={
-                    hasActiveChild && !isExpanded
-                      ? 'sidebar-accordion-trigger has-active-child'
-                      : 'sidebar-accordion-trigger'
-                  }
-                  aria-expanded={isExpanded}
-                  aria-controls={panelId}
-                  onClick={() => toggleGroup(group.id)}
-                >
-                  <span className="sidebar-accordion-label">
-                    <span>{group.title}</span>
-                    {hasActiveChild && !isExpanded && (
-                      <>
-                        <span className="sidebar-active-dot" aria-hidden="true" />
-                        <span className="sr-only">(berisi halaman aktif)</span>
-                      </>
-                    )}
+          <div className="sidebar-footer">
+            <a
+              href={ROUTES.landing}
+              className="sidebar-utility-link"
+              onClick={(e) => handleRouteLinkClick(e, ROUTES.landing)}
+            >
+              <GlobeHomeIcon size={16} />
+              {!sidebarCollapsed && <span>Halaman Publik</span>}
+              {sidebarCollapsed && <span className="sr-only">Halaman Publik</span>}
+            </a>
+
+            <div className="sidebar-account">
+              {!sidebarCollapsed ? (
+                <>
+                  <span className="sidebar-avatar" aria-hidden="true">
+                    {userInitial}
                   </span>
-                  <span
-                    className={
-                      isExpanded ? 'sidebar-chevron is-open' : 'sidebar-chevron'
-                    }
-                    aria-hidden="true"
+                  <div className="sidebar-account-meta">
+                    <span className="sidebar-account-name">{user?.name || 'Pengguna'}</span>
+                    <span className="sidebar-account-role">{primaryRoleLabel}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="sidebar-icon-btn sidebar-logout-btn"
+                    aria-label="Keluar dari akun"
+                    onClick={() => setShowLogoutDialog(true)}
                   >
-                    <ChevronDownIcon size={14} />
-                  </span>
-                </button>
-
-                <ul
-                  id={panelId}
-                  className="sidebar-list sidebar-sublist"
-                  hidden={!isExpanded}
-                >
-                  {group.items.map((item) => {
-                    const isActive = isItemActive(item, activePage);
-                    return (
-                      <li key={item.key}>
-                        <button
-                          type="button"
-                          className={isActive ? 'sidebar-item is-active' : 'sidebar-item'}
-                          aria-current={isActive ? 'page' : undefined}
-                          onClick={() => {
-                            setSidebarOpen(false);
-                            onNavigate(item.path);
-                          }}
-                        >
-                          <span className="sidebar-item-icon">{renderNavIcon(item.key)}</span>
-                          <span className="sidebar-item-label">{item.label}</span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            );
-          })}
-        </nav>
-
-        <div className="sidebar-footer">
-          <button
-            type="button"
-            className="sidebar-utility-link"
-            title={sidebarCollapsed ? 'Halaman Publik & Cek QR' : undefined}
-            onClick={() => {
-              setSidebarOpen(false);
-              onNavigate(ROUTES.landing);
-            }}
-          >
-            <GlobeHomeIcon size={16} />
-            {!sidebarCollapsed && <span>Halaman Publik</span>}
-            {sidebarCollapsed && <span className="sr-only">Halaman Publik</span>}
-          </button>
-
-          <div className="sidebar-account">
-            {!sidebarCollapsed ? (
-              <>
-                <span className="sidebar-avatar" aria-hidden="true">
-                  {userInitial}
-                </span>
-                <div className="sidebar-account-meta">
-                  <span className="sidebar-account-name">{user?.name || 'Pengguna'}</span>
-                  <span className="sidebar-account-role">{primaryRoleLabel}</span>
-                </div>
+                    <LogOutIcon size={16} />
+                  </button>
+                </>
+              ) : (
                 <button
                   type="button"
                   className="sidebar-icon-btn sidebar-logout-btn"
                   aria-label="Keluar dari akun"
-                  title="Keluar dari akun"
                   onClick={() => setShowLogoutDialog(true)}
                 >
-                  <LogOutIcon size={16} />
+                  <LogOutIcon size={17} />
                 </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="sidebar-icon-btn sidebar-logout-btn"
-                aria-label="Keluar dari akun"
-                title={`${user?.name || 'Pengguna'} — Keluar`}
-                onClick={() => setShowLogoutDialog(true)}
-              >
-                <LogOutIcon size={17} />
-              </button>
-            )}
-          </div>
-        </div>
-      </aside>
-
-      <div className="admin-main-col">
-        <header className="admin-topbar">
-          <div className="topbar-left">
-            <button
-              type="button"
-              className="btn btn-secondary sidebar-toggle"
-              aria-label="Buka menu navigasi"
-              aria-expanded={sidebarOpen}
-              onClick={() => setSidebarOpen(true)}
-            >
-              <MenuBarsIcon size={17} />
-              <span>Menu</span>
-            </button>
-            <nav aria-label="Breadcrumb">
-              <p className="breadcrumb">
-                <button
-                  type="button"
-                  className="breadcrumb-root"
-                  onClick={() => onNavigate(ROUTES.dashboard)}
-                >
-                  Dashboard
-                </button>
-                <span className="breadcrumb-sep" aria-hidden="true">
-                  /
-                </span>
-                <strong>{breadcrumbTitle}</strong>
-              </p>
-            </nav>
-          </div>
-
-          <div className="topbar-right">
-            <ThemeSwitcher />
-          </div>
-        </header>
-
-        <main id="workspace-main" className="admin-content">
-          {topbarActions && <div className="admin-page-actions">{topbarActions}</div>}
-          {children}
-        </main>
-      </div>
-
-      {showLogoutDialog && (
-        <div
-          className="modal-backdrop"
-          role="presentation"
-          onClick={() => {
-            if (!loggingOut) {
-              setShowLogoutDialog(false);
-            }
-          }}
-        >
-          <div
-            className="modal-card"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="logout-dialog-title"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2 id="logout-dialog-title">Keluar dari {env.appName}?</h2>
-            <p className="text-body text-secondary">
-              Sesi akses Anda pada perangkat ini akan diakhiri. Anda dapat masuk kembali kapan saja.
-            </p>
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={loggingOut}
-                onClick={() => setShowLogoutDialog(false)}
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                className="btn btn-danger-outline"
-                disabled={loggingOut}
-                onClick={() => void confirmLogout()}
-              >
-                {loggingOut ? 'Mengeluarkan…' : 'Ya, keluar'}
-              </button>
+              )}
             </div>
           </div>
+        </aside>
+
+        <div className="admin-main-col">
+          <header className="admin-topbar">
+            <div className="topbar-left">
+              <button
+                type="button"
+                className="btn btn-secondary sidebar-toggle"
+                aria-label="Buka menu"
+                aria-expanded={sidebarOpen}
+                onClick={() => setSidebarOpen(true)}
+              >
+                <MenuBarsIcon size={17} />
+                <span>Menu</span>
+              </button>
+              <nav aria-label="Breadcrumb">
+                <p className="breadcrumb">
+                  <a
+                    href={ROUTES.dashboard}
+                    className="breadcrumb-root"
+                    onClick={(e) => handleRouteLinkClick(e, ROUTES.dashboard)}
+                  >
+                    Dashboard
+                  </a>
+                  {breadcrumbTitle !== 'Dashboard' && (
+                    <>
+                      <span className="breadcrumb-sep" aria-hidden="true">
+                        /
+                      </span>
+                      <strong>{breadcrumbTitle}</strong>
+                    </>
+                  )}
+                </p>
+              </nav>
+            </div>
+
+            <div className="topbar-right">
+              <ThemeSwitcher />
+            </div>
+          </header>
+
+          <main id="workspace-main" className="admin-content" tabIndex={-1}>
+            {children}
+          </main>
         </div>
-      )}
-    </div>
+
+        <ModalDialog
+          open={showLogoutDialog}
+          titleId="logout-dialog-title"
+          onClose={() => setShowLogoutDialog(false)}
+          busy={loggingOut}
+        >
+          <h2 id="logout-dialog-title">Keluar dari {env.appName}?</h2>
+          <p className="text-body text-secondary">
+            Sesi akses Anda pada perangkat ini akan diakhiri. Anda dapat masuk kembali kapan saja.
+          </p>
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              autoFocus
+              disabled={loggingOut}
+              onClick={() => setShowLogoutDialog(false)}
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={loggingOut}
+              onClick={() => void confirmLogout()}
+            >
+              {loggingOut ? 'Keluar…' : 'Keluar'}
+            </button>
+          </div>
+        </ModalDialog>
+      </div>
+    </WorkspaceShellContext.Provider>
+  );
+}
+
+/**
+ * Page wrapper that syncs active sidebar key & breadcrumb title to the persistent
+ * <WorkspaceShell> without remounting the sidebar or placing create buttons in the global topbar.
+ */
+export function AdminLayout({
+  activePage,
+  breadcrumbTitle,
+  onNavigate,
+  children,
+}: AdminLayoutProps) {
+  const shell = useContext(WorkspaceShellContext);
+
+  useLayoutEffect(() => {
+    shell?.syncPageChrome(activePage, breadcrumbTitle);
+  }, [shell, activePage, breadcrumbTitle]);
+
+  if (shell) {
+    return <>{children}</>;
+  }
+
+  return (
+    <WorkspaceShell
+      initialActivePage={activePage}
+      initialBreadcrumbTitle={breadcrumbTitle}
+      onNavigate={onNavigate}
+    >
+      {children}
+    </WorkspaceShell>
   );
 }

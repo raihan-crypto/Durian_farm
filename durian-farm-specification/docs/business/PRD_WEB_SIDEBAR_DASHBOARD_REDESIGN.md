@@ -10,7 +10,7 @@
 
 > Dokumen ini mengubah cara navigasi dan penyajian ringkasan web. Dokumen ini tidak mengubah role, permission, API, data, atau aturan bisnis yang sudah ada. Setiap menu dan angka tetap harus mengikuti otorisasi serta scope server.
 
-> **Catatan revisi:** Untuk perubahan terbaru terkait aksi tambah, item Petani/Tenaga Kerja, aktivitas, Panen, sidebar Sistem & Audit, dan label kode, gunakan [`PRD_WEB_UI_NAVIGATION_AND_MINOR_IMPROVEMENTS.md`](./PRD_WEB_UI_NAVIGATION_AND_MINOR_IMPROVEMENTS.md). Ketentuan yang berbeda pada dokumen ini merupakan baseline terdahulu dan digantikan oleh PRD revisi tersebut setelah disetujui.
+> **Revisi navigasi dan UI minor:** Ketentuan tambahan dan pengganti untuk aksi tambah, sidebar, Petani/Tenaga Kerja, aktivitas, Panen, Role & Permission, serta label kode ditetapkan pada §10 dokumen ini. Bagian tersebut menyatukan revisi terbaru dan menjadi acuan setelah disetujui.
 
 ## 1. Latar Belakang
 
@@ -52,13 +52,13 @@ UI mengatur affordance sesuai permission yang tersedia, tetapi backend tetap sum
 
 | Grup sidebar | Item navigasi |
 |---|---|
-| **Wilayah & Kepemilikan** | Desa; Blok; Kebun; Petani; Tenaga Kerja |
+| **Wilayah & Kepemilikan** | Desa; Blok; Kebun; Petani (halaman memuat pilihan Petani dan Tenaga Kerja) |
 | **Pohon & Varietas** | Varietas Durian; Pohon Durian; Pengukuran Pohon |
 | **Produk & Aktivitas** | Produk Pertanian (Pupuk); Pemupukan; Penyemprotan; Pembungaan & Perkembangan Buah |
 | **Panen** | Musim Panen; Sesi Panen (memuat bagian Data Hasil Panen) |
-| **Sistem & Audit** | Pengguna; Role & Permission; Pusat QR Code; Audit Log; Log Sinkronisasi; Pusat Data Terhapus |
+| **Sistem & Audit** | Role & Permission (bagian Penggunaan, Organisasi, Pengguna, dan Role & Permission); Pusat QR Code; Audit Log; Log Sinkronisasi; Pusat Data Terhapus |
 
-Label **Petani** dan **Tenaga Kerja** harus terpisah karena keduanya adalah jenis aktor/role yang berbeda. Halaman/template daftar dapat digunakan ulang dengan jenis/filter yang sesuai agar tidak menggandakan UI dan alur data.
+Petani dan Tenaga Kerja tetap merupakan kategori aktor/role yang berbeda. Untuk menghindari item sidebar duplikat, gunakan satu item **Petani** yang membuka halaman bersama dengan pilihan jenis **Petani** atau **Tenaga Kerja**; data, filter, form, role, permission, relasi, dan scope tetap terpisah.
 
 **Pusat Data Terhapus** hanya boleh terlihat dan diakses oleh `super_admin`, sesuai aturan sistem yang berlaku. Pemindahan **Pusat QR Code** ke grup Sistem & Audit hanya mengubah penempatan menu; tidak memperluas permission QR. Tampilkan menu QR hanya kepada pengguna dengan permission terkait.
 
@@ -77,10 +77,12 @@ Label **Petani** dan **Tenaga Kerja** harus terpisah karena keduanya adalah jeni
 
 Menu dapat membuka halaman tersendiri atau halaman bersama dengan tab/filter yang sesuai. Rute akhir ditentukan saat implementasi setelah pemetaan route dan permission ditinjau.
 
-- `Petani` dan `Tenaga Kerja` dapat menggunakan template Pelaku yang sama dengan filter tipe yang sudah terpilih.
-- `Pemupukan`, `Penyemprotan`, dan `Pembungaan & Perkembangan Buah` dapat memakai halaman Aktivitas yang sama dengan kategori/tab sesuai menu.
-- `Musim Panen` dan `Sesi Panen` adalah tujuan menu. **Data Hasil Panen** berada di halaman/detail Sesi Panen, bukan item menu atau halaman terpisah. Pertahankan hubungan sesi dan hasil panen pada konteks yang sama.
+- `Petani` dan `Tenaga Kerja` memakai satu halaman dengan pilihan jenis yang terpisah; pilihan tetap mengikuti permission.
+- `Pemupukan` dan `Penyemprotan` adalah tujuan/sidebar tersendiri. **Pembungaan & Perkembangan Buah** menjadi satu tujuan ringkas dengan bagian internal untuk kedua jenis aktivitas.
+- `Musim Panen` adalah halaman mandiri. `Sesi Panen` memuat bagian **Sesi & Hasil Panen** dan **Laporan & Ekspor** dalam satu modul; hasil panen tetap terikat pada sesi. Musim Panen tidak menyediakan shortcut ke halaman/ bagian lain.
 - Pusat QR dipindahkan ke dalam Sistem & Audit pada navigasi; bukan berarti fungsi QR atau endpoint dipindahkan.
+
+Semua aksi **Tambah/Buat** diletakkan pada konten halaman yang mengelola entitas, tidak di navbar/topbar global. Navigasi lintas modul dilakukan melalui sidebar. Tab/pilihan yang diminta di dalam halaman Petani, Sesi Panen, dan Role & Permission merupakan bagian dari modul yang sama, bukan tujuan navigasi baru.
 
 ## 6. Kebutuhan Fungsional — Dashboard
 
@@ -135,7 +137,7 @@ Urutan metrik 2–6 dapat ditata dalam strip/grid yang responsif. Grup informasi
 
 - [ ] Dashboard adalah tautan langsung; seluruh judul grup hanya bertindak sebagai separator accordion dan tidak membuka halaman.
 - [ ] Lima grup menu berisi item sesuai struktur pada §5.1 dan item Pusat QR berada di Sistem & Audit.
-- [ ] Petani dan Tenaga Kerja tampak sebagai item terpisah serta memiliki filter/tujuan data yang sesuai role.
+- [ ] Sidebar hanya memiliki item Petani; halaman Petani membedakan tampilan Petani dan Tenaga Kerja tanpa menyatukan data atau permission.
 - [ ] Pusat Data Terhapus hanya terlihat dan dapat diakses oleh `super_admin`.
 - [ ] Menu dan metrik tidak memperluas data di luar permission/scope pengguna.
 - [ ] Panel cuaca berada paling atas, memakai API cuaca eksternal yang dikonfigurasi, menunjukkan loading/error/unavailable, dan tidak mengarang nilai.
@@ -151,3 +153,62 @@ Urutan metrik 2–6 dapat ditata dalam strip/grid yang responsif. Grup informasi
 4. **Data Hasil Panen** sudah dikonfirmasi menjadi bagian halaman Sesi Panen dan bukan menu/halaman terpisah.
 5. Belum diputuskan apakah item aktivitas membuka page baru atau halaman yang sama dengan tab/filter terpilih. Hindari membuat modul atau API duplikat.
 6. Redesign hanya mendokumentasikan pengaturan menu dan dashboard. Implementasi kode baru dilakukan setelah PRD dan Design Spec disetujui.
+
+## 10. Revisi Navigasi Web dan UI Minor
+
+Bagian ini menyatukan kebutuhan revisi navigasi dan UI minor. Apabila berbeda dengan uraian lama pada §5–§9, persyaratan pada §10 menjadi target terbaru setelah disetujui.
+
+### 10.1 Aksi tambah dan navigasi
+
+- Semua aksi **Tambah/Buat** berada di area konten halaman yang mengelola entitas terkait, dekat judul/pencarian. Tidak ada aksi create di navbar/topbar global.
+- Permission tetap menentukan visibilitas aksi. Setelah save, pengguna tetap dalam modul yang sama dan mendapat konfirmasi yang jelas.
+- Sidebar menjadi jalur navigasi lintas modul. Tombol dalam halaman menyelesaikan aksi atau berpindah bagian di modul yang sama; tidak menjadi shortcut ke modul lain.
+- Sidebar harus stabil dan mempertahankan posisi scroll ketika route berubah, termasuk saat membuka item Sistem & Audit. Direct link, refresh, Back/Forward, dan pilihan aktif tetap konsisten.
+
+### 10.2 Keputusan menu yang disederhanakan
+
+| Area | Perilaku target |
+|---|---|
+| Petani/Tenaga Kerja | Satu item sidebar **Petani**; halaman berisi pilihan Petani dan Tenaga Kerja. Kategori, data, role, permission, dan scope tetap terpisah. |
+| Pemupukan/Penyemprotan | Dua tujuan sidebar/halaman tersendiri; tiap halaman hanya memuat aktivitas yang sesuai. |
+| Pembungaan/Perkembangan Buah | Satu tujuan sidebar ringkas; bagian internal membedakan dua jenis catatan. |
+| Panen | **Musim Panen** tetap halaman sendiri tanpa shortcut ke sesi/laporan/ekspor. **Sesi Panen** memiliki bagian **Sesi & Hasil Panen** dan **Laporan & Ekspor** dalam satu modul, dengan scope/filter tetap konsisten. |
+| Sistem & Audit | Satu item **Role & Permission** menjadi entry untuk bagian Penggunaan, Organisasi, Pengguna, dan Role & Permission. Audit Log, Log Sinkronisasi, Pusat QR, dan Data Terhapus tetap terpisah sesuai permission. |
+
+### 10.3 Kode varietas dan pohon
+
+- Tampilkan `durian_varieties.code` bersama nama varietas pada daftar/detail bila tersedia; data lama tanpa kode diberi label jujur.
+- Ganti label UI **NIK** menjadi **Kode Pohon** tanpa mengganti nilai atau format data.
+- Sumber untuk Kode Pohon harus dikonfirmasi antara `tree_code` dan `tree_identity_number`; keduanya tidak boleh dipertukarkan tanpa keputusan domain.
+- Status pohon ditampilkan dengan warna token semantik, label teks, dan indikator nonwarna. Status domain yang berbeda tidak boleh disatukan menjadi satu label.
+
+### 10.4 Kebutuhan fungsional tambahan
+
+| ID | Kebutuhan |
+|---|---|
+| `FR-NAV-01` | Aksi tambah/buat berada dalam halaman entitas, bukan navbar global. |
+| `FR-NAV-02` | Sidebar stabil dan mempertahankan scroll ketika route/menu berubah. |
+| `FR-NAV-03` | Petani dan Tenaga Kerja tampil sebagai pilihan pada satu halaman tanpa menyatukan data/izin. |
+| `FR-NAV-04` | Kode varietas tampil bersama nama; label pohon memakai **Kode Pohon** dengan field sumber yang telah dikonfirmasi. |
+| `FR-NAV-05` | Status pohon memiliki warna semantik dan label/indikator nonwarna pada light/dark mode. |
+| `FR-NAV-06` | Pemupukan dan Penyemprotan adalah tujuan terpisah; Pembungaan & Perkembangan Buah merupakan satu tujuan dengan bagian internal. |
+| `FR-NAV-07` | Musim Panen tidak menavigasikan ke sesi/laporan/ekspor. Sesi Panen memuat bagian Sesi & Hasil Panen serta Laporan & Ekspor. |
+| `FR-NAV-08` | Role & Permission menjadi satu item sidebar untuk Penggunaan, Organisasi, Pengguna, dan Role & Permission; tiap bagian tetap memeriksa permission masing-masing. |
+
+### 10.5 Kriteria penerimaan tambahan
+
+- [ ] Tidak ada tombol Tambah/Buat di navbar global.
+- [ ] Memilih menu Sistem & Audit tidak mereset posisi sidebar ke atas.
+- [ ] Tenaga Kerja tidak menjadi item sidebar duplikat, tetapi tetap dapat diakses melalui pilihan pada halaman Petani sesuai izin.
+- [ ] Daftar varietas memperlihatkan kode; daftar/detail pohon tidak menampilkan label NIK.
+- [ ] Perbedaan status pohon dapat dikenali tanpa bergantung pada warna saja.
+- [ ] Musim Panen terpisah dari Sesi Panen; bagian laporan/ekspor hanya berada di Sesi Panen.
+- [ ] Navigasi lintas modul hanya melalui sidebar; bagian internal tidak membuat halaman/route modul tambahan.
+- [ ] Role & Permission menjadi satu entry sidebar dan tidak memperluas hak akses Penggunaan, Organisasi, atau Pengguna.
+
+### 10.6 Ketergantungan
+
+1. Pastikan route/URL dapat mempertahankan pilihan jenis pada halaman Petani dan bagian internal Panen.
+2. Konfirmasi field yang menjadi **Kode Pohon**: `tree_code` atau `tree_identity_number`.
+3. Pastikan permission untuk bagian Penggunaan, Organisasi, Pengguna, Role & Permission tetap diperiksa secara independen.
+4. Direct link lama menuju Tenaga Kerja, Laporan Panen, atau tab admin perlu diarahkan tanpa memutus bookmark yang masih digunakan.

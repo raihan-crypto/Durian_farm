@@ -9,7 +9,7 @@
 
 > Spesifikasi ini hanya mengatur UI/UX navigasi sidebar dan dashboard web. Tidak mengubah fitur, data, role, permission, scope, API, atau aturan bisnis. Backend tetap menjadi sumber otorisasi dan angka.
 
-> **Catatan revisi:** Untuk pola aksi tambah di halaman, sidebar stabil, konsolidasi Petani/Tenaga Kerja, label kode, halaman aktivitas, dan susunan Panen terbaru, gunakan [`WEB_UI_NAVIGATION_AND_MINOR_IMPROVEMENTS_DESIGN_SPEC.md`](./WEB_UI_NAVIGATION_AND_MINOR_IMPROVEMENTS_DESIGN_SPEC.md) bersama PRD revisinya. Jika terdapat perbedaan, revisi terbaru menjadi acuan setelah disetujui.
+> **Revisi navigasi dan UI minor:** Rincian tambahan yang menyatukan perubahan aksi tambah, kestabilan sidebar, Petani/Tenaga Kerja, kode, aktivitas, Panen, dan Role & Permission ditambahkan pada §12 dokumen ini. Jika berbeda dengan bagian sebelumnya, §12 menjadi target terbaru setelah disetujui.
 
 ## 1. Tujuan UX
 
@@ -30,8 +30,7 @@ Wilayah & Kepemilikan                      [accordion]
   Desa                                      [link]
   Blok                                      [link]
   Kebun                                     [link]
-  Petani                                    [link]
-  Tenaga Kerja                              [link]
+  Petani                                    [link → pilihan Petani / Tenaga Kerja]
 
 Pohon & Varietas                            [accordion]
   Varietas Durian                           [link]
@@ -49,8 +48,7 @@ Panen                                      [accordion]
   Sesi Panen                                [link → berisi Data Hasil Panen]
 
 Sistem & Audit                              [accordion]
-  Pengguna                                   [link]
-  Role & Permission                         [link]
+  Role & Permission                         [link → Penggunaan, Organisasi, Pengguna, Role & Permission]
   Pusat QR Code                             [link]
   Audit Log                                 [link]
   Log Sinkronisasi                          [link]
@@ -80,7 +78,7 @@ Sistem & Audit                              [accordion]
 ### 2.4 Perilaku berdasarkan role
 
 - Tampilkan menu sesuai permission aktual, bukan asumsi berdasarkan nama role.
-- Petani dan Tenaga Kerja adalah dua tujuan berbeda. Template daftar boleh sama, tetapi filter tipe, data, dan aksi harus sesuai role/scope.
+- Petani dan Tenaga Kerja adalah kategori data berbeda yang ditampilkan dalam satu halaman di bawah satu item sidebar **Petani**. Filter tipe, data, dan aksi tetap terpisah sesuai role/scope.
 - Pemerintah Desa tidak melihat kontrol yang hanya untuk admin.
 - Pengguna non-super-admin tidak melihat Pusat Data Terhapus.
 - Route yang dibuka langsung tanpa izin menampilkan pesan akses ditolak tanpa membocorkan data.
@@ -216,3 +214,78 @@ Metrik 2–5 ditata dalam strip ledger atau grid responsif, bukan kartu bertumpu
 2. Periode hitung hasil panen pada dashboard mengikuti API/keputusan produk.
 3. **Data Hasil Panen** sudah dikonfirmasi menjadi bagian halaman Sesi Panen, bukan menu terpisah.
 4. Route atau filter untuk item menu baru harus dipastikan sebelum implementasi; jangan menggandakan halaman/API hanya untuk menghasilkan item menu.
+
+## 12. Revisi Navigasi dan UI Minor
+
+### 12.1 Aksi tambah di dalam halaman
+
+- Jangan tempatkan tombol **Tambah/Buat** di navbar/topbar global.
+- Letakkan aksi di header konten halaman terkait, berdekatan dengan judul dan pencarian/filter. Pada mobile, letakkan di area konten setelah judul dan gunakan lebar penuh bila perlu.
+- Setelah create, pertahankan konteks modul yang sama; tampilkan konfirmasi dan record baru atau detail hasil pembuatan.
+- Tombol dalam halaman tidak berfungsi sebagai menu sekunder lintas modul. Sidebar menjadi navigasi lintas halaman.
+
+### 12.2 Sidebar tetap dan posisi scroll
+
+- Sidebar mempunyai shell/area scroll yang stabil dan terpisah dari scroll konten halaman.
+- Saat route berubah, pertahankan posisi scroll sidebar dan state grup accordion. Jangan remount/reset sidebar saat pengguna memilih item Sistem & Audit.
+- Jika link aktif berada di luar viewport sidebar, bawa item ke viewport seperlunya tanpa animasi smooth yang mengganggu.
+- Direct link, refresh, Back/Forward, link aktif dan grup induk tetap selaras. Pada layar mobile, drawer menutup setelah navigasi.
+
+### 12.3 Petani dan Tenaga Kerja
+
+- Tampilkan satu item **Petani** pada sidebar.
+- Di halaman Petani gunakan pilihan teks **Petani** dan **Tenaga Kerja**. Masing-masing memiliki daftar, judul, pencarian, aksi, data, dan permission sesuai jenisnya.
+- Pilihan tidak boleh mencampur record. Jika salah satu jenis tidak diizinkan, sembunyikan pilihan tersebut.
+- Pilihan internal tetap di modul yang sama dan tidak menambah entry sidebar.
+
+### 12.4 Kode varietas dan kode pohon
+
+- Tabel varietas memiliki kolom **Kode** dan **Nama Varietas**. Mobile menampilkan kode dekat nama dengan ukuran terbaca.
+- Kode varietas kosong menampilkan **Kode belum tersedia**. UI tidak mengarang kode.
+- Pohon menampilkan **Kode Pohon** dan tidak memakai label **NIK**. Jangan menukar `tree_code` dan `tree_identity_number` sebelum field kanonik disetujui.
+- Setiap status pohon memakai semantic color token bersama teks status dan indikator nonwarna. Pemetaan token yang direkomendasikan:
+
+| Status | Token | Label yang terlihat |
+|---|---|---|
+| `active` | `success` | Aktif |
+| `inactive` | `textSecondary` | Nonaktif |
+| `unproductive` | `warning` | Tidak produktif |
+| `sick` | `error` | Sakit |
+| `monitoring` | `info` | Dipantau |
+| `dead` | `textSecondary` | Mati |
+| `removed` | `textSecondary` | Dikeluarkan |
+
+Gunakan chip netral dan warna teks/indikator yang tidak berlebihan. Label teks selalu tampil agar warna bukan satu-satunya sumber informasi.
+
+### 12.5 Pemupukan, penyemprotan, pembungaan, dan perkembangan buah
+
+- **Pemupukan** dan **Penyemprotan** adalah item sidebar dan halaman terpisah. Konten tiap halaman hanya menampilkan daftar/form untuk jenis tersebut.
+- **Pembungaan & Perkembangan Buah** tetap satu item sidebar yang ringkas. Di dalam halaman, pilihan dua jenis catatan mengubah panel di modul yang sama.
+- Tombol **Catat** pada suatu halaman membuka form dari jenis aktivitas yang sedang dipilih; tidak berpindah ke halaman aktivitas lain.
+
+### 12.6 Panen
+
+- **Musim Panen** tetap halaman tersendiri dan tidak memiliki shortcut/button menuju Sesi, Hasil Panen, Laporan, atau Ekspor.
+- **Sesi Panen** berisi dua bagian internal: **Sesi & Hasil Panen** dan **Laporan & Ekspor**. Hasil panen tetap terkait dengan sesi.
+- Kedua bagian dapat menggunakan tab teks di bawah judul **Sesi Panen**; tab tidak menjadi route/modul baru.
+- Tombol **Buat Sesi** dan **Catat Hasil Panen** hanya ada di bagian Sesi & Hasil Panen. **Ekspor** hanya ada di bagian Laporan & Ekspor.
+- Filter/scope sesi, kebun, musim, dan periode dipertahankan saat berpindah bagian. Ekspor mengikuti permission dan filter aktif.
+
+### 12.7 Sistem & Audit
+
+- Sidebar memiliki satu item **Role & Permission** untuk bagian internal **Penggunaan**, **Organisasi**, **Pengguna**, serta **Role & Permission**.
+- Bagian internal tetap memeriksa permission secara terpisah; tidak memberi hak akses gabungan.
+- Audit Log, Log Sinkronisasi, Pusat QR Code, dan Pusat Data Terhapus tetap item tersendiri sesuai permission. Pusat Data Terhapus hanya untuk `super_admin`.
+- Pemilihan bagian internal administrasi tetap satu modul; navigasi ke modul lain tetap melalui sidebar.
+
+### 12.8 Kriteria UX/UI tambahan
+
+- [ ] Create action berada di konten halaman, bukan di navbar.
+- [ ] Sidebar tidak melompat/mereset posisi ketika navigasi.
+- [ ] Petani dan Tenaga Kerja terpisah sebagai pilihan di halaman yang sama, dengan akses yang benar.
+- [ ] Kode varietas dan Kode Pohon terbaca jelas; label NIK tidak terlihat di UI pohon.
+- [ ] Status dapat dibedakan dengan label dan indikator walaupun tanpa warna.
+- [ ] Pemupukan dan Penyemprotan dipisah; dua jenis aktivitas buah tetap satu halaman.
+- [ ] Musim Panen tidak menyediakan shortcut; Sesi Panen berisi sesi/hasil serta laporan/ekspor.
+- [ ] Role & Permission menjadi satu entry sidebar; permission detail tidak berubah.
+- [ ] Tidak ada tombol lintas-modul sebagai pengganti navigasi sidebar.

@@ -16,6 +16,7 @@ import {
   formatNumberId,
   formatRoleLabel,
 } from '../src/utils/format';
+import { resolveTreeStatusMeta, TREE_STATUS_META } from '../src/utils/treeStatus';
 
 function createMemoryThemeStorage(): ThemeStorage {
   const map = new Map<string, string>();
@@ -93,4 +94,20 @@ test('DARK_MODE_TOKENS match TERRITORY_GARDEN_DARKMODE_DESIGN_SPEC §6 and meet 
 
   // Interactive outline boundary >= 3:1 against dark surface
   assert.ok(getContrastRatio(DARK_MODE_TOKENS.outline, DARK_MODE_TOKENS.surface) >= 3.0);
+});
+
+test('TREE_STATUS_META maps all 7 domain statuses with distinct labels, semantic tokens, and non-color icons', () => {
+  assert.equal(TREE_STATUS_META.active.label, 'Aktif');
+  assert.equal(TREE_STATUS_META.inactive.label, 'Nonaktif');
+  assert.equal(TREE_STATUS_META.unproductive.label, 'Tidak produktif');
+  assert.equal(TREE_STATUS_META.sick.label, 'Sakit');
+  assert.equal(TREE_STATUS_META.monitoring.label, 'Dipantau');
+  assert.equal(TREE_STATUS_META.dead.label, 'Mati');
+  assert.equal(TREE_STATUS_META.removed.label, 'Dikeluarkan');
+
+  const icons = new Set(Object.values(TREE_STATUS_META).map((m) => m.iconName));
+  assert.equal(icons.size, 7);
+
+  assert.equal(resolveTreeStatusMeta('monitoring').label, 'Dipantau');
+  assert.equal(resolveTreeStatusMeta('removed').tokenRole, 'neutral-divider');
 });

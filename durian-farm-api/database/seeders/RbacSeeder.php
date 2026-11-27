@@ -139,17 +139,21 @@ class RbacSeeder extends Seeder
         })->pluck('id');
         $pemerintahDesa->permissions()->sync($desaPermissions);
 
-        // Backward compatibility fallbacks
-        $manager = Role::firstOrCreate(
-            ['name' => 'plantation_manager'],
-            ['description' => 'Legacy: Pengelola Perkebunan (Dimigrasikan ke Petani)']
-        );
-        $manager->permissions()->sync($petaniPermissions);
+        // Keep the role catalog clean even when this seeder is run on an
+        // existing database that still has legacy roles.
+        foreach (['owner' => $petani, 'plantation_manager' => $petani, 'farmer' => $tenagaKerja] as $legacyName => $replacement) {
+            $legacy = Role::where('name', $legacyName)->first();
+            if (! $legacy) {
+                continue;
+            }
 
-        $farmer = Role::firstOrCreate(['name' => 'farmer'], ['description' => 'Legacy: Petani Lapangan']);
-        $farmer->permissions()->sync($tenagaKerjaPermissions);
+            foreach ($legacy->users()->pluck('users.id') as $userId) {
+                $replacement->users()->syncWithoutDetaching([$userId]);
+            }
 
-        $owner = Role::firstOrCreate(['name' => 'owner'], ['description' => 'Legacy: Pemilik Kebun']);
-        $owner->permissions()->sync($petaniPermissions);
+            $legacy->permissions()->detach();
+            $legacy->users()->detach();
+            $legacy->delete();
+        }
     }
 }

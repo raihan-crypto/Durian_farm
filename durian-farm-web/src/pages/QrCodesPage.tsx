@@ -297,34 +297,6 @@ export function QrCodesPage({ onNavigate }: QrCodesPageProps) {
       activePage="qrCodes"
       breadcrumbTitle="Pusat QR Code"
       onNavigate={onNavigate}
-      topbarActions={
-        <div className="row-actions">
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={printingSheet || loading || trees.length === 0}
-            onClick={() => void handlePrintLabelSheet()}
-          >
-            {printingSheet
-              ? 'Menyiapkan lembar…'
-              : selectedIds.size > 0
-                ? `Cetak Label (${selectedIds.size})`
-                : 'Cetak Lembar QR'}
-          </button>
-          {canManage && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                setBatchMode('ensure');
-                setShowBatchModal(true);
-              }}
-            >
-              Operasi QR Massal
-            </button>
-          )}
-        </div>
-      }
     >
       <section className="card">
         <div className="page-header-row">
@@ -334,7 +306,7 @@ export function QrCodesPage({ onNavigate }: QrCodesPageProps) {
               Kelola status QR publik per pohon, cetak lembar label siap tempel, atau jalankan pembuatan QR massal sesuai cakupan wilayah.
             </p>
           </div>
-          <div className="gardens-search-bar">
+          <div className="page-header-actions">
             <form
               className="search-form"
               role="search"
@@ -365,10 +337,34 @@ export function QrCodesPage({ onNavigate }: QrCodesPageProps) {
                     setPage(1);
                   }}
                 >
-                  Hapus
+                  Bersihkan
                 </button>
               )}
             </form>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={printingSheet || loading || trees.length === 0}
+              onClick={() => void handlePrintLabelSheet()}
+            >
+              {printingSheet
+                ? 'Menyiapkan lembar…'
+                : selectedIds.size > 0
+                  ? `Cetak Label (${selectedIds.size})`
+                  : 'Cetak Lembar QR'}
+            </button>
+            {canManage && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  setBatchMode('ensure');
+                  setShowBatchModal(true);
+                }}
+              >
+                Operasi QR Massal
+              </button>
+            )}
           </div>
         </div>
 
@@ -595,7 +591,7 @@ export function QrCodesPage({ onNavigate }: QrCodesPageProps) {
                             {tree.tree_name || tree.tree_code}
                           </button>
                           <div className="text-sm text-secondary">
-                            NIK: {tree.tree_identity_number || tree.tree_code}
+                            Kode Pohon: {tree.tree_identity_number || tree.tree_code}
                           </div>
                         </td>
                         <td>

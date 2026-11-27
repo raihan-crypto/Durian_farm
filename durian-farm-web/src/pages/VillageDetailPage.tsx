@@ -134,15 +134,6 @@ export function VillageDetailPage({ villageId, onNavigate }: VillageDetailPagePr
       activePage="villages"
       breadcrumbTitle={village ? `Desa / ${village.name}` : 'Detail Desa'}
       onNavigate={onNavigate}
-      topbarActions={
-        <button
-          type="button"
-          className="btn btn-secondary"
-          onClick={() => onNavigate(ROUTES.villages)}
-        >
-          ← Daftar Desa
-        </button>
-      }
     >
       {feedback && (
         <div className="alert-box alert-box--info" role="status">
@@ -281,13 +272,6 @@ export function VillageDetailPage({ villageId, onNavigate }: VillageDetailPagePr
                   Pilih nama blok atau tekan Lihat detail untuk meninjau kebun di dalam blok.
                 </p>
               </div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-compact"
-                onClick={() => onNavigate(ROUTES.blocks)}
-              >
-                Kelola semua blok
-              </button>
             </div>
 
             {blocks.length === 0 ? (

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AuthProvider, useAuth } from './auth/AuthContext';
+import { WorkspaceShell } from './components/AdminLayout';
 import { ActivitiesPage } from './pages/ActivitiesPage';
 import { ActorsPage } from './pages/ActorsPage';
 import { AdminPage } from './pages/AdminPage';
@@ -21,6 +22,7 @@ import { VarietiesPage } from './pages/VarietiesPage';
 import { VillageDetailPage } from './pages/VillageDetailPage';
 import { VillagesPage } from './pages/VillagesPage';
 import {
+  isProtectedWorkspaceRoute,
   parseRoute,
   resolveEffectiveRoute,
   routeToPath,
@@ -40,6 +42,86 @@ function readCurrentSearch(): string {
     return '';
   }
   return window.location.search;
+}
+
+function renderWorkspacePage(
+  effectiveRoute: AppRoute,
+  searchQuery: string,
+  navigate: (path: string, replace?: boolean) => void,
+) {
+  switch (effectiveRoute.page) {
+    case 'dashboard':
+      return <DashboardPage onNavigate={navigate} />;
+    case 'villages':
+      return <VillagesPage onNavigate={navigate} />;
+    case 'villageDetail':
+      return <VillageDetailPage villageId={effectiveRoute.villageId} onNavigate={navigate} />;
+    case 'blocks':
+      return <BlocksPage onNavigate={navigate} />;
+    case 'blockDetail':
+      return <BlockDetailPage blockId={effectiveRoute.blockId} onNavigate={navigate} />;
+    case 'gardens':
+      return <GardensPage onNavigate={navigate} />;
+    case 'gardenDetail':
+      return <GardenDetailPage gardenId={effectiveRoute.gardenId} onNavigate={navigate} />;
+    case 'trees':
+      return <TreesPage mode="trees" searchQuery={searchQuery} onNavigate={navigate} />;
+    case 'treeMeasurements':
+      return <TreesPage mode="measurements" searchQuery={searchQuery} onNavigate={navigate} />;
+    case 'treeDetail':
+      return <TreeDetailPage treeId={effectiveRoute.treeId} onNavigate={navigate} />;
+    case 'qrCodes':
+      return <QrCodesPage onNavigate={navigate} />;
+    case 'varieties':
+      return <VarietiesPage onNavigate={navigate} />;
+    case 'products':
+      return <ProductsPage onNavigate={navigate} />;
+    case 'activities':
+      return <ActivitiesPage searchQuery={searchQuery} onNavigate={navigate} />;
+    case 'activityFertilization':
+      return (
+        <ActivitiesPage
+          fixedMode="fertilization"
+          searchQuery={searchQuery}
+          onNavigate={navigate}
+        />
+      );
+    case 'activitySpraying':
+      return (
+        <ActivitiesPage fixedMode="spraying" searchQuery={searchQuery} onNavigate={navigate} />
+      );
+    case 'activityFloweringFruit':
+      return (
+        <ActivitiesPage
+          fixedMode="flowering_fruit"
+          searchQuery={searchQuery}
+          onNavigate={navigate}
+        />
+      );
+    case 'harvest':
+      return <HarvestPage searchQuery={searchQuery} onNavigate={navigate} />;
+    case 'harvestSeasons':
+      return <HarvestPage fixedView="seasons" searchQuery={searchQuery} onNavigate={navigate} />;
+    case 'harvestSessions':
+      return <HarvestPage fixedView="sessions" searchQuery={searchQuery} onNavigate={navigate} />;
+    case 'actors':
+    case 'legacyWorkers':
+      return <ActorsPage searchQuery={searchQuery} onNavigate={navigate} />;
+    case 'admin':
+      return <AdminPage searchQuery={searchQuery} onNavigate={navigate} />;
+    case 'adminRoles':
+      return <AdminPage fixedMode="roles" searchQuery={searchQuery} onNavigate={navigate} />;
+    case 'adminAudit':
+      return <AdminPage fixedMode="audit" searchQuery={searchQuery} onNavigate={navigate} />;
+    case 'adminSync':
+      return <AdminPage fixedMode="sync" searchQuery={searchQuery} onNavigate={navigate} />;
+    case 'adminTrash':
+      return <AdminPage fixedMode="trash" searchQuery={searchQuery} onNavigate={navigate} />;
+    case 'monitoring':
+      return <MonitoringPage onNavigate={navigate} />;
+    default:
+      return <DashboardPage onNavigate={navigate} />;
+  }
 }
 
 function AppRouter() {
@@ -83,12 +165,16 @@ function AppRouter() {
     if (loading) {
       return;
     }
+    if (route.page === 'legacyWorkers' && Boolean(user)) {
+      navigate('/actors?type=tenaga_kerja', true);
+      return;
+    }
     const desiredPath = routeToPath(effectiveRoute);
     const currentPath = routeToPath(route);
     if (desiredPath !== currentPath) {
       navigate(desiredPath, true);
     }
-  }, [effectiveRoute, route, loading, navigate]);
+  }, [effectiveRoute, route, loading, user, navigate]);
 
   if (loading && route.page !== 'landing') {
     return (
@@ -102,54 +188,30 @@ function AppRouter() {
     );
   }
 
-  switch (effectiveRoute.page) {
-    case 'dashboard':
-      return <DashboardPage onNavigate={navigate} />;
-    case 'villages':
-      return <VillagesPage onNavigate={navigate} />;
-    case 'villageDetail':
-      return <VillageDetailPage villageId={effectiveRoute.villageId} onNavigate={navigate} />;
-    case 'blocks':
-      return <BlocksPage onNavigate={navigate} />;
-    case 'blockDetail':
-      return <BlockDetailPage blockId={effectiveRoute.blockId} onNavigate={navigate} />;
-    case 'gardens':
-      return <GardensPage onNavigate={navigate} />;
-    case 'gardenDetail':
-      return <GardenDetailPage gardenId={effectiveRoute.gardenId} onNavigate={navigate} />;
-    case 'trees':
-      return <TreesPage searchQuery={searchQuery} onNavigate={navigate} />;
-    case 'treeDetail':
-      return <TreeDetailPage treeId={effectiveRoute.treeId} onNavigate={navigate} />;
-    case 'qrCodes':
-      return <QrCodesPage onNavigate={navigate} />;
-    case 'varieties':
-      return <VarietiesPage onNavigate={navigate} />;
-    case 'products':
-      return <ProductsPage onNavigate={navigate} />;
-    case 'activities':
-      return <ActivitiesPage searchQuery={searchQuery} onNavigate={navigate} />;
-    case 'harvest':
-      return <HarvestPage searchQuery={searchQuery} onNavigate={navigate} />;
-    case 'actors':
-      return <ActorsPage searchQuery={searchQuery} onNavigate={navigate} />;
-    case 'admin':
-      return <AdminPage searchQuery={searchQuery} onNavigate={navigate} />;
-    case 'monitoring':
-      return <MonitoringPage onNavigate={navigate} />;
-    case 'login':
-      return <LoginPage onNavigate={navigate} />;
-    case 'register':
-      return <RegisterPage onNavigate={navigate} />;
-    case 'landing':
-      return (
-        <LandingPage
-          initialQrToken={effectiveRoute.qrToken}
-          isFocusedQrView={Boolean(effectiveRoute.qrToken)}
-          onNavigate={navigate}
-        />
-      );
+  if (effectiveRoute.page === 'login') {
+    return <LoginPage onNavigate={navigate} />;
   }
+
+  if (effectiveRoute.page === 'register') {
+    return <RegisterPage onNavigate={navigate} />;
+  }
+
+  if (effectiveRoute.page === 'landing' || !isProtectedWorkspaceRoute(effectiveRoute)) {
+    return (
+      <LandingPage
+        initialQrToken={effectiveRoute.page === 'landing' ? effectiveRoute.qrToken : null}
+        isFocusedQrView={effectiveRoute.page === 'landing' && Boolean(effectiveRoute.qrToken)}
+        onNavigate={navigate}
+      />
+    );
+  }
+
+  // Persistent WorkspaceShell stays mounted across all authenticated route changes
+  return (
+    <WorkspaceShell onNavigate={navigate}>
+      {renderWorkspacePage(effectiveRoute, searchQuery, navigate)}
+    </WorkspaceShell>
+  );
 }
 
 export function App() {
